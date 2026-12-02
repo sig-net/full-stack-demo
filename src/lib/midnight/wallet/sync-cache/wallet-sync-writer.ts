@@ -2,6 +2,7 @@ import { caughtError, type Logger } from '@/lib/logging/logger'
 import {
   sealWalletSyncEnvelope,
   type WalletSyncFields,
+  type WalletSyncRefusal,
   type WalletSyncSnapshots,
 } from '@/lib/midnight/wallet/sync-cache/wallet-sync-envelope'
 import {
@@ -15,8 +16,9 @@ import type {
 
 /**
  * Keeps one running wallet's saved sync state current: every {@link WALLET_SYNC_WRITE_INTERVAL_MS}
- * it captures the wallet and stores the snapshots when they differ from the last ones written, and
- * a failed capture or write is logged and never interrupts the wallet.
+ * it captures the wallet and stores the snapshots when they differ from the last ones written,
+ * never stores snapshots whose facts cannot be read, and logs a failed capture or write without
+ * interrupting the wallet.
  */
 export class WalletSyncWriter {
   private readonly store: WalletSyncStore
@@ -85,19 +87,18 @@ export class WalletSyncWriter {
 
   /**
    * Captures the wallet, again after a turn of the event loop while the unshielded snapshot and
-   * the history disagree, and returns snapshots whose facts cannot be read as they are.
+   * the history disagree.
    *
-   * @returns The snapshots, or undefined when every capture disagreed.
+   * @returns The snapshots, the refusal of a capture whose facts cannot be read, or undefined when
+   *   every capture disagreed.
    */
-  private async captureConsistent(): Promise<WalletSyncSnapshots | undefined> {
+  private async captureConsistent(): Promise<WalletSyncSnapshots | WalletSyncRefusal | undefined> {
     for (let attempt = 0; attempt < WALLET_SYNC_CAPTURE_ATTEMPTS; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 0))
       const snapshots = await this.capture()
       const facts = snapshotFacts(snapshots)
-      if (
-        'rejection' in facts ||
-        unshieldedInconsistencies(facts, this.header.addresses.unshielded).length === 0
-      ) {
+      if ('rejection' in facts) return facts
+      if (unshieldedInconsistencies(facts, this.header.addresses.unshielded).length === 0) {
         return snapshots
       }
     }
@@ -106,24 +107,31 @@ export class WalletSyncWriter {
 
   private async write(force: boolean): Promise<boolean> {
     try {
-      const snapshots = await this.captureConsistent()
-      if (snapshots === undefined) {
+      const captured = await this.captureConsistent()
+      if (captured === undefined) {
         this.logger.warn('wallet sync state not written: snapshots disagree', {
           networkId: this.header.networkId,
           count: WALLET_SYNC_CAPTURE_ATTEMPTS,
         })
         return false
       }
-      if (!force && this.lastWritten !== undefined && sameSnapshots(snapshots, this.lastWritten)) {
+      if ('rejection' in captured) {
+        this.logger.warn('wallet sync state not written', {
+          networkId: this.header.networkId,
+          err: new Error(captured.detail),
+        })
+        return false
+      }
+      if (!force && this.lastWritten !== undefined && sameSnapshots(captured, this.lastWritten)) {
         return false
       }
       const envelope = await sealWalletSyncEnvelope({
         ...this.header,
         savedAt: new Date().toISOString(),
-        snapshots,
+        snapshots: captured,
       })
       await this.store.write(this.key, JSON.stringify(envelope))
-      this.lastWritten = snapshots
+      this.lastWritten = captured
       return true
     } catch (caught) {
       this.logger.warn('wallet sync state write failed', {
