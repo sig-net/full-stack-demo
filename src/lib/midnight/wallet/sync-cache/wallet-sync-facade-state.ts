@@ -4,10 +4,16 @@ import {
   lifecycleTransactionTraits,
   type LifecycleTx,
   mergeWalletEntries,
+  type ResolvedConfiguration,
   WalletEntrySchema,
   WalletFacade,
 } from '@midnightntwrk/wallet-sdk-facade'
-import { UnshieldedWallet } from '@midnightntwrk/wallet-sdk-unshielded-wallet'
+import type { DustWalletClass } from '@midnightntwrk/wallet-sdk-dust-wallet'
+import type { ShieldedWalletClass } from '@midnightntwrk/wallet-sdk-shielded'
+import {
+  UnshieldedWallet,
+  type UnshieldedWalletClass,
+} from '@midnightntwrk/wallet-sdk-unshielded-wallet'
 import { Either } from 'effect'
 
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
@@ -37,12 +43,14 @@ export interface RestoredWalletState {
  * records, sub-wallets, and stops the sub-wallets it restored.
  *
  * @param syncBatchSize - The batch size the facade built from the result will sync with.
+ * @param classes - The sub-wallet classes the snapshots are restored with.
  * @returns The restored state, or a `snapshot-unreadable` refusal naming the first part the SDK refused.
  */
 export async function restoreWalletState(
   envelope: WalletSyncEnvelope,
   config: MidnightNetworkConfig,
   syncBatchSize: number,
+  classes: TrialWalletClasses = SDK_WALLET_CLASSES,
 ): Promise<RestoredWalletState | WalletSyncRefusal> {
   const { snapshots } = envelope
   const unreadable = (part: string, reason: string): WalletSyncRefusal => ({
@@ -61,9 +69,9 @@ export async function restoreWalletState(
     lifecycleTransactionTraits(cfg.forks.v9),
   )
   if (Either.isLeft(lifecycle)) return unreadable('transaction lifecycle', lifecycle.left.message)
-  const shielded = shieldedWalletClass(cfg, syncBatchSize).tryRestore(snapshots.shielded)
-  const unshielded = UnshieldedWallet(cfg).tryRestore(snapshots.unshielded)
-  const dust = dustWalletClass(cfg, syncBatchSize).tryRestore(snapshots.dust)
+  const shielded = classes.shielded(cfg, syncBatchSize).tryRestore(snapshots.shielded)
+  const unshielded = classes.unshielded(cfg, syncBatchSize).tryRestore(snapshots.unshielded)
+  const dust = classes.dust(cfg, syncBatchSize).tryRestore(snapshots.dust)
   await Promise.all([
     Either.isRight(shielded) ? shielded.right.stop() : undefined,
     Either.isRight(unshielded) ? unshielded.right.stop() : undefined,
@@ -78,6 +86,29 @@ export async function restoreWalletState(
     history: history.right,
     lifecycle: lifecycle.right,
   }
+}
+
+/** Builds each sub-wallet class a trial restore reads its snapshot with. */
+export interface TrialWalletClasses {
+  readonly shielded: (
+    cfg: ResolvedConfiguration,
+    syncBatchSize: number,
+  ) => Pick<ShieldedWalletClass, 'tryRestore'>
+  readonly unshielded: (
+    cfg: ResolvedConfiguration,
+    syncBatchSize: number,
+  ) => Pick<UnshieldedWalletClass, 'tryRestore'>
+  readonly dust: (
+    cfg: ResolvedConfiguration,
+    syncBatchSize: number,
+  ) => Pick<DustWalletClass, 'tryRestore'>
+}
+
+/** The wallet SDK's own classes, configured as every demo facade configures them. */
+export const SDK_WALLET_CLASSES: TrialWalletClasses = {
+  shielded: shieldedWalletClass,
+  unshielded: (cfg) => UnshieldedWallet(cfg),
+  dust: dustWalletClass,
 }
 
 /**

@@ -111,18 +111,20 @@ export function deriveAccountKeys(seed: string, networkId: MidnightNetworkId): A
  * @param keys - Memory-owned account capabilities.
  * @param config - Validated endpoints captured by the wallet generation.
  * @param syncBatchSize - Indexer events the shielded and DUST wallets apply per batch.
- * @param saved - The history storage the facade keeps, and with `restored` the saved state whose
- *   history, snapshots and lifecycle records the facade resumes from.
+ * @param saved - With `history` the facade starts fresh and records into that storage, and with
+ *   `restored` it resumes from the saved snapshots and lifecycle records and records into `restored.history`.
  * @returns The facade whose owner starts synchronisation and closes it on disposal.
  */
 export function initialiseWalletFacade(
   keys: AccountKeys,
   config: MidnightNetworkConfig,
   syncBatchSize: number,
-  saved?: { readonly history: WalletHistoryStorage; readonly restored?: RestoredWalletState },
+  saved?: { readonly history: WalletHistoryStorage } | { readonly restored: RestoredWalletState },
 ): Promise<WalletFacade> {
-  const restored = saved?.restored
-  const history = restored?.history ?? saved?.history ?? newWalletHistory()
+  const restored = saved !== undefined && 'restored' in saved ? saved.restored : undefined
+  const history =
+    restored?.history ??
+    (saved !== undefined && 'history' in saved ? saved.history : newWalletHistory())
   return WalletFacade.init({
     configuration: walletFacadeConfiguration(config, history),
     ...(restored === undefined
