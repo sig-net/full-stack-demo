@@ -46,10 +46,6 @@ import { Cause, Duration, Effect, Exit, type Schema } from 'effect'
 
 import type { MidnightNetworkConfig, MidnightNetworkId } from '@/lib/config/midnight-network-config'
 import type { RestoredWalletState } from '@/lib/midnight/wallet/sync-cache/wallet-sync-facade-state'
-import {
-  type WalletSyncProgress,
-  walletSyncProgress,
-} from '@/lib/midnight/wallet/wallet-sync-progress'
 
 export type { WalletFacade } from '@midnightntwrk/wallet-sdk-facade'
 
@@ -295,26 +291,6 @@ export function dustWalletConfiguration(
     batchUpdates: { size: syncBatchSize },
     skipLedgerV8DustHistory: SKIP_LEDGER_V8_DUST_HISTORY,
   }
-}
-
-/** Starts a facade over the keys and resolves once it has synced with the chain, which can take minutes on a long chain. */
-export async function startSyncedSeedFacade(
-  keys: AccountKeys,
-  config: MidnightNetworkConfig,
-  syncBatchSize: number,
-  onProgress: (progress: WalletSyncProgress) => void = () => undefined,
-): Promise<WalletFacade> {
-  const facade = await initialiseWalletFacade(keys, config, syncBatchSize)
-  await facade.start(keys.seeds)
-  const subscription = facade.state().subscribe((state) => {
-    onProgress(walletSyncProgress(state))
-  })
-  try {
-    await facade.waitForSyncedState()
-  } finally {
-    subscription.unsubscribe()
-  }
-  return facade
 }
 
 // Balancing recipes expire 30 minutes out.

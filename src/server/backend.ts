@@ -207,7 +207,12 @@ import { LocalMidnightFaucetServiceAdaptor } from '@/lib/midnight/local-faucet-v
 import { LocalMidnightFaucetServiceSeedImpl } from '@/lib/midnight/local-faucet-v1/local-midnight-faucet-service-seed-impl'
 import type { RelayerWallet } from '@/lib/midnight/wallet/relayer-wallet'
 import { RelayerWalletSeedImpl } from '@/lib/midnight/wallet/relayer-wallet-seed-impl'
-import { startSyncedSeedFacade, SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
+import { SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
+import {
+  openCachedWallet,
+  type OpenWallet,
+} from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
+import { indexerWalletSyncChain } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain-indexer'
 import type { WalletSyncStateRepository } from '@/lib/midnight/wallet/sync-cache/wallet-sync-state-repository'
 import { WalletSyncStateRepositorySQLImpl } from '@/lib/midnight/wallet/sync-cache/wallet-sync-state-repository-sql-impl'
 import type { WalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store'
@@ -236,10 +241,11 @@ export interface Backend {
    */
   start(): Promise<void>
   /**
-   * Ends every loop `start()` began and closes the Kafka consumer, the outbox listener's
+   * Ends every loop `start()` began, stops the relayer and faucet wallets, which write their sync
+   * state through the pool one last time, and closes the Kafka consumer, the outbox listener's
    * connection and the Kafka producer, waiting up to `STOP_TIMEOUT_MS` for the resolve or flush
-   * that was mid-run. The pool stays open for its owner to end. A stopped backend never starts
-   * again.
+   * that was mid-run. The pool stays open for its owner to end after `stop()` resolves. A stopped
+   * backend never starts again.
    */
   stop(): Promise<void>
 }
@@ -312,6 +318,8 @@ export interface MidnightBackend {
   readonly localFaucetV1: {
     readonly service: LocalMidnightFaucetService | null
     readonly adaptor: LocalMidnightFaucetServiceAdaptor
+    /** Stops the faucet's wallet, and does nothing where there is no faucet. */
+    readonly stop: () => Promise<void>
   }
   readonly walletSyncStateV1: {
     readonly repository: WalletSyncStateRepository
@@ -546,6 +554,16 @@ function createLifecycle(backend: BackendPackages): Pick<Backend, 'start' | 'sto
     stopping.abort()
     await endWithin(Promise.all(loops), STOP_TIMEOUT_MS, lifecycleLogger)
     try {
+      await midnight.relayerWallet.stop()
+    } catch (error: unknown) {
+      lifecycleLogger.error('stopping the relayer wallet failed', { err: caughtError(error) })
+    }
+    try {
+      await midnight.localFaucetV1.stop()
+    } catch (error: unknown) {
+      lifecycleLogger.error('stopping the faucet wallet failed', { err: caughtError(error) })
+    }
+    try {
       await kafka.producer.close()
     } catch (error: unknown) {
       lifecycleLogger.error('closing the Kafka producer failed', { err: caughtError(error) })
@@ -720,13 +738,28 @@ function createMidnight(
   logger: Logger,
 ): MidnightBackend {
   const { midnightNetwork } = config.client
+  const walletSyncStateRepository = new WalletSyncStateRepositorySQLImpl(db.database)
+  const walletSyncStore = new WalletSyncStoreSQLImpl(walletSyncStateRepository)
+  const walletSyncChain = indexerWalletSyncChain(midnightNetwork.indexerURL)
+  const openWalletFor =
+    (component: string): OpenWallet =>
+    (keys, onProgress, signal) =>
+      openCachedWallet({
+        keys,
+        config: midnightNetwork,
+        syncBatchSize: SYNC_BATCH_SIZES.server,
+        store: walletSyncStore,
+        chain: walletSyncChain,
+        logger: logger.child({ component }),
+        onProgress,
+        signal,
+      })
   const relayerWallet = processRelayerWallet(
     () =>
       new RelayerWalletSeedImpl(
         midnightNetwork,
         config.serverOnly.midnightRelayer.seed,
-        (keys, network, onProgress) =>
-          startSyncedSeedFacade(keys, network, SYNC_BATCH_SIZES.server, onProgress),
+        openWalletFor('RelayerWalletSeedImpl'),
         logger.child({ component: 'RelayerWalletSeedImpl' }),
       ),
   )
@@ -755,10 +788,10 @@ function createMidnight(
     ? new LocalMidnightFaucetServiceSeedImpl(
         midnightNetwork,
         GENESIS_MINT_WALLET_SEED,
+        openWalletFor('LocalMidnightFaucetServiceSeedImpl'),
         logger.child({ component: 'LocalMidnightFaucetServiceSeedImpl' }),
       )
     : null
-  const walletSyncStateRepository = new WalletSyncStateRepositorySQLImpl(db.database)
   return {
     relayerWallet,
     publicDataProvider,
@@ -768,10 +801,11 @@ function createMidnight(
         localMidnightFaucetService,
         logger.child({ component: 'LocalMidnightFaucetServiceAdaptor' }),
       ),
+      stop: () => localMidnightFaucetService?.stop() ?? Promise.resolve(),
     },
     walletSyncStateV1: {
       repository: walletSyncStateRepository,
-      store: new WalletSyncStoreSQLImpl(walletSyncStateRepository),
+      store: walletSyncStore,
     },
     transactionV1,
     ethereumErc20Vault: createMidnightEthereumErc20Vault(
