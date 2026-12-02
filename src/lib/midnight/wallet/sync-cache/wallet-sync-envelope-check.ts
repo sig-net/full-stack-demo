@@ -1,3 +1,4 @@
+import { schemaIssuesText } from '@/lib/midnight/wallet/sync-cache/schema-issues'
 import {
   WALLET_SYNC_FORMAT_VERSION,
   type WalletSyncEnvelope,
@@ -47,12 +48,7 @@ export async function checkWalletSyncEnvelope(
   if (!decoded.success) {
     return {
       rejection: 'unparseable',
-      detail: decoded.error.issues
-        .map(
-          (issue) =>
-            `${issue.path.map((segment) => quoted(String(segment))).join('.') || 'the envelope'}: ${issue.code}`,
-        )
-        .join(', '),
+      detail: schemaIssuesText(decoded.error, 'the envelope'),
     }
   }
   const envelope = decoded.data
