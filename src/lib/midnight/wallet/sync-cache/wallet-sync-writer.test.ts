@@ -37,6 +37,8 @@ let synced: WalletSyncSnapshots
 let advanced: WalletSyncSnapshots
 /** The fixture's history with an earlier unshielded snapshot, which disagree. */
 let torn: WalletSyncSnapshots
+/** The fixture's snapshots with the DUST cursor renamed, as a change of the SDK's format would. */
+let unreadable: WalletSyncSnapshots
 
 beforeAll(async () => {
   fixture = await buildWalletSyncFixture()
@@ -52,6 +54,7 @@ beforeAll(async () => {
   synced = envelope.snapshots
   advanced = { ...synced, shielded: `${synced.shielded} ` }
   torn = { ...synced, unshielded: fixture.earlier.unshielded }
+  unreadable = { ...synced, dust: synced.dust.replace('"offset":', '"cursor":') }
 })
 
 afterEach(() => {
@@ -209,7 +212,48 @@ const flushCases: FlushCase[] = [
       ])
     },
   },
+  {
+    name: 'warns and writes nothing when the captured snapshots cannot be read',
+    captures: () => [unreadable],
+    flushes: [{ force: true, written: false }],
+    captureCount: 1,
+    check: async (store, logger) => {
+      expect(await store.read(key)).toBeUndefined()
+      expect(logger.lines).toEqual([
+        {
+          level: 'warn',
+          message: 'wallet sync state not written',
+          fields: { networkId: 'preview', err: new Error(refusalDetail(unreadable)) },
+        },
+      ])
+    },
+  },
+  {
+    name: 'keeps the last readable state when a later capture cannot be read',
+    captures: () => [synced, unreadable],
+    flushes: [
+      { force: false, written: true },
+      { force: true, written: false },
+    ],
+    captureCount: 2,
+    check: async (store, logger) => {
+      expect(await storedEnvelope(store)).toMatchObject({ snapshots: synced })
+      expect(logger.lines).toEqual([
+        {
+          level: 'warn',
+          message: 'wallet sync state not written',
+          fields: { networkId: 'preview', err: new Error(refusalDetail(unreadable)) },
+        },
+      ])
+    },
+  },
 ]
+
+function refusalDetail(snapshots: WalletSyncSnapshots): string {
+  const facts = snapshotFacts(snapshots)
+  if (!('rejection' in facts)) throw new Error('the snapshots are readable')
+  return facts.detail
+}
 
 describe('WalletSyncWriter.flush', () => {
   test.each(flushCases)('$name', async (c) => {
@@ -233,6 +277,28 @@ describe('WalletSyncWriter.flush', () => {
     }
     expect(count()).toBe(c.captureCount)
     await c.check(store, logger)
+  })
+
+  test('runs one capture at a time when flushes overlap', async () => {
+    let running = 0
+    let mostRunning = 0
+    let calls = 0
+    const capture = async (): Promise<WalletSyncSnapshots> => {
+      calls += 1
+      running += 1
+      mostRunning = Math.max(mostRunning, running)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      running -= 1
+      return synced
+    }
+    const store = new MemoryWalletSyncStore()
+    const writer = new WalletSyncWriter(store, key, header, capture, new RecordingLogger())
+    await expect(
+      Promise.all([writer.flush(true), writer.flush(true), writer.flush(true)]),
+    ).resolves.toEqual([true, true, true])
+    expect(calls).toBe(3)
+    expect(mostRunning).toBe(1)
+    expect(await storedEnvelope(store)).toMatchObject({ snapshots: synced })
   })
 })
 
