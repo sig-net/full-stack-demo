@@ -375,6 +375,56 @@ const intervalCases: IntervalCase[] = [
       expect(vi.getTimerCount()).toBe(0)
     },
   },
+  {
+    name: 'cancel stops the interval and writes nothing',
+    run: async () => {
+      vi.useFakeTimers()
+      const store = new MemoryWalletSyncStore()
+      const { capture, count } = capturing(() => [synced])
+      const writer = new WalletSyncWriter(store, key, header, capture, new RecordingLogger())
+      writer.start()
+      await writer.cancel()
+      expect(vi.getTimerCount()).toBe(0)
+      writer.start()
+      await vi.advanceTimersByTimeAsync(5 * WALLET_SYNC_WRITE_INTERVAL_MS)
+      await expect(writer.flush(true)).resolves.toBe(false)
+      await writer.stop()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(count()).toBe(0)
+      expect(await store.read(key)).toBeUndefined()
+    },
+  },
+  {
+    name: 'cancel waits for a write in progress',
+    run: async () => {
+      const store = new MemoryWalletSyncStore()
+      let release: () => void = () => undefined
+      let calls = 0
+      const capture = async (): Promise<WalletSyncSnapshots> => {
+        calls += 1
+        await new Promise<void>((resolve) => (release = resolve))
+        return synced
+      }
+      const writer = new WalletSyncWriter(store, key, header, capture, new RecordingLogger())
+      const writing = writer.flush(false)
+      const queued = writer.flush(true)
+      await vi.waitFor(() => {
+        expect(calls).toBe(1)
+      })
+      let cancelled = false
+      const cancelling = writer.cancel().then(() => {
+        cancelled = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(cancelled).toBe(false)
+      release()
+      await cancelling
+      await expect(writing).resolves.toBe(true)
+      await expect(queued).resolves.toBe(false)
+      expect(calls).toBe(1)
+      expect(await storedEnvelope(store)).toMatchObject({ snapshots: synced })
+    },
+  },
 ]
 
 describe('WalletSyncWriter interval', () => {

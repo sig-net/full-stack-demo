@@ -29,6 +29,7 @@ export class WalletSyncWriter {
   private lastWritten: WalletSyncSnapshots | undefined
   private timer: ReturnType<typeof setInterval> | undefined
   private queue: Promise<boolean> | undefined
+  private cancelled = false
 
   /**
    * @param header - Everything the envelope carries besides the snapshots and their time.
@@ -53,7 +54,7 @@ export class WalletSyncWriter {
 
   /** Starts writing on the interval, on a timer that never keeps a Node process alive. */
   start(): void {
-    if (this.timer !== undefined) return
+    if (this.timer !== undefined || this.cancelled) return
     const timer = setInterval(() => {
       if (this.queue === undefined) void this.flush(false)
     }, WALLET_SYNC_WRITE_INTERVAL_MS)
@@ -85,6 +86,14 @@ export class WalletSyncWriter {
     await this.flush(false)
   }
 
+  /** Stops the interval for good and waits for a write in progress: every later flush, start and stop writes nothing. */
+  async cancel(): Promise<void> {
+    this.cancelled = true
+    clearInterval(this.timer)
+    this.timer = undefined
+    await this.queue
+  }
+
   /**
    * Captures the wallet, again after a turn of the event loop while the unshielded snapshot and
    * the history disagree.
@@ -106,6 +115,7 @@ export class WalletSyncWriter {
   }
 
   private async write(force: boolean): Promise<boolean> {
+    if (this.cancelled) return false
     try {
       const captured = await this.captureConsistent()
       if (captured === undefined) {
