@@ -1159,7 +1159,10 @@ the root logger first, with pino (`src/lib/logging/logger-pino-impl.ts`) from `L
 `LOG_FORMAT`, and hands every component a child that names it in `component`: the class name, or
 `sweep`, `runEventConsumerHub`, `runOutboxEntryProcessor` and `Backend` for the loops and the
 lifecycle. Each module graph builds its own backend, so each has its own logger from the same
-configuration. The browser does not log through it.
+configuration. The page logs through the same port with `ConsoleLogger`
+(`src/lib/logging/logger-console.ts`), which writes each line to the browser console method of
+its level: `MidnightWalletProvider` builds one over `console` when a seed wallet connects and
+hands the wallet a child that names it as `SeedWallet`.
 
 ### Levels
 
@@ -1829,6 +1832,10 @@ wallet components read its types and the connection status label.
   against the configured Midnight endpoints, reports synchronisation progress, and clears the
   seed and keys on disconnect. `seed-wallet-facade.ts` holds the key derivation, the facade
   construction and the transaction provider it builds on.
+  The seed wallet opens from its sync state saved in the page's IndexedDB when that state is
+  valid for it and its chain, and keeps that state current while connected. The state is removed
+  whenever the page forgets the seed: on the user's disconnect and on a failed connection. A
+  reload leaves it, so the restored wallet resumes from it.
 - `MidnightWalletProvider` (`src/components/contexts/MidnightWalletContext.tsx`) owns one wallet
   at a time. It reads the Midnight network from `useConfig()`, so it renders inside
   `ConfigProvider`, which is why `AppBar` sits in the `(configured)` layout. Each disconnect

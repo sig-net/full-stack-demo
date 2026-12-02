@@ -3,6 +3,7 @@ import { DustAddress, MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-
 import { bytesToHex } from '@sig-net/midnight'
 
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
+import { caughtError, type Logger } from '@/lib/logging/logger'
 import { registerNightForDust } from '@/lib/midnight/wallet/register-night-for-dust'
 import { signDataPayloadOf, signedMessageOf } from '@/lib/midnight/signed-message'
 import { shieldedAddressOf } from '@/lib/midnight/wallet/shielded-address'
@@ -11,11 +12,17 @@ import {
   createWalletAndMidnightProvider,
   deriveAccountKeys,
   finalizeUnboundTransaction,
-  initialiseWalletFacade,
-  SYNC_BATCH_SIZES,
   totalDust,
   type WalletFacade,
 } from '@/lib/midnight/wallet/seed-wallet-facade'
+import type {
+  OpenedCachedWallet,
+  OpenWallet,
+} from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
+import type {
+  WalletSyncKey,
+  WalletSyncStore,
+} from '@/lib/midnight/wallet/sync-cache/wallet-sync-store'
 import type { Wallet, WalletAddresses, WalletPublicKeys } from '@/lib/midnight/wallet/wallet'
 import {
   type WalletSyncProgress,
@@ -38,6 +45,7 @@ const SYNCHRONISING = 'Wallet is still synchronising.'
 export class SeedWallet implements Wallet {
   readonly kind = 'seed'
   readonly name = 'Seed wallet'
+  private opened?: OpenedCachedWallet
   private facade?: WalletFacade
   private provider?: SeedWalletProvider
   private latestState?: State
@@ -51,19 +59,24 @@ export class SeedWallet implements Wallet {
   private keys?: AccountKeys
   /** The registration in flight, so a second click joins it. */
   private registration?: Promise<bigint>
+  /** Kept past disconnect, so `disconnectAndForget` knows which saved state to remove. */
+  private syncKey?: WalletSyncKey
   private readonly configuration: MidnightNetworkConfig
   /** Cleared after derivation or disconnect. */
   private seed: string
+  private readonly cache: SeedWalletCache
 
   /**
    * Captures startup inputs until explicit initialisation consumes the seed.
    *
    * @param configuration - Validated wallet endpoints and network.
    * @param seed - Transient hex seed.
+   * @param cache - Opens the wallet from its saved sync state, and holds that state.
    */
-  constructor(configuration: MidnightNetworkConfig, seed: string) {
+  constructor(configuration: MidnightNetworkConfig, seed: string, cache: SeedWalletCache) {
     this.configuration = configuration
     this.seed = seed
+    this.cache = cache
   }
 
   /**
@@ -80,12 +93,14 @@ export class SeedWallet implements Wallet {
   ): Promise<void> {
     if (this.stopped) return Promise.reject(new Error(DISCONNECTED))
     if (this.initialising) return this.initialising
+    const opening = new AbortController()
     const cancelled = new Promise<never>((_resolve, reject) => {
       this.cancel = () => {
+        opening.abort(new Error(DISCONNECTED))
         reject(new Error(DISCONNECTED))
       }
     })
-    this.work = this.start(onProgress, onAddresses)
+    this.work = this.start(onProgress, onAddresses, opening.signal)
     this.initialising = Promise.race([this.work, cancelled])
     return this.initialising
   }
@@ -97,6 +112,7 @@ export class SeedWallet implements Wallet {
   private async start(
     onProgress: (progress: WalletSyncProgress) => void,
     onAddresses: (addresses: WalletAddresses) => void,
+    signal: AbortSignal,
   ): Promise<void> {
     try {
       const keys = deriveAccountKeys(this.seed, this.configuration.networkId)
@@ -109,17 +125,23 @@ export class SeedWallet implements Wallet {
           new DustAddress(keys.dustSecretKey.publicKey),
         ).toString(),
       })
+      this.syncKey = {
+        networkId: this.configuration.networkId,
+        unshieldedAddress: this.walletAddresses.unshieldedAddress,
+      }
       this.seed = ''
       this.assertActive()
       onAddresses(this.walletAddresses)
-      const facade = await initialiseWalletFacade(
+      const opened = await this.cache.open(
         keys,
-        this.configuration,
-        SYNC_BATCH_SIZES.browser,
+        (progress) => {
+          if (!this.stopped) onProgress(progress)
+        },
+        signal,
       )
+      this.opened = opened
+      const { facade } = opened
       this.facade = facade
-      this.assertActive()
-      await facade.start(keys.seeds)
       this.assertActive()
       this.provider = createWalletAndMidnightProvider(facade, keys)
       await new Promise<void>((resolve, reject) => {
@@ -157,11 +179,12 @@ export class SeedWallet implements Wallet {
     this.latestState = undefined
     this.keys = undefined
     this.walletAddresses = undefined
-    if (!this.facade) return Promise.resolve()
-    this.stopping ??= this.facade.stop()
+    if (!this.opened) return Promise.resolve()
+    this.stopping ??= this.opened.stop()
     return this.stopping
   }
 
+  /** Ends the session and leaves the saved sync state, for a reload to open from. */
   disconnect(): Promise<void> {
     this.stopped = true
     this.seed = ''
@@ -174,6 +197,26 @@ export class SeedWallet implements Wallet {
     this.walletAddresses = undefined
     // A start already in flight can open connections after stop, so teardown awaits it.
     return (this.work ?? Promise.resolve()).catch(() => undefined).then(() => this.stopFacade())
+  }
+
+  /**
+   * Runs the teardown of `disconnect`, then removes the wallet's saved sync state, for when the
+   * page forgets the seed.
+   *
+   * A remove that fails is logged, and the returned promise still resolves.
+   */
+  async disconnectAndForget(): Promise<void> {
+    await this.disconnect()
+    const key = this.syncKey
+    if (key === undefined) return
+    try {
+      await this.cache.store.remove(key)
+    } catch (caught) {
+      this.cache.logger.warn('wallet sync state not removed', {
+        networkId: key.networkId,
+        err: caughtError(caught),
+      })
+    }
   }
 
   private requireProvider(): SeedWalletProvider {
@@ -294,4 +337,12 @@ export class SeedWallet implements Wallet {
       resolve(read(this.state()))
     })
   }
+}
+
+/** Where a {@link SeedWallet} opens from and keeps its saved sync state. */
+export interface SeedWalletCache {
+  readonly open: OpenWallet
+  /** The store `open` reads and writes, from which a forgotten wallet's state is removed. */
+  readonly store: WalletSyncStore
+  readonly logger: Logger
 }
