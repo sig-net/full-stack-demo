@@ -24,6 +24,15 @@ const accepted: {
     },
   },
   {
+    name: 'preview defaults to the cache the SDK publishes',
+    networkId: MidnightNetwork.Preview,
+    env: {},
+    expected: {
+      source: 'mpc-cache',
+      mpcOutputCacheURL: getMpcOutputCacheUrl(MidnightNetwork.Preview),
+    },
+  },
+  {
     name: 'undeployed defaults to the local fakenet cache',
     networkId: MidnightNetwork.Undeployed,
     env: {},

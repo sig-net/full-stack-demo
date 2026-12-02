@@ -34,6 +34,16 @@ const accepted: {
     },
   },
   {
+    name: 'preview defaults to the values the SDK publishes',
+    networkId: MidnightNetwork.Preview,
+    env: {},
+    expected: {
+      signerContractAddress: getSignerContractAddress(MidnightNetwork.Preview),
+      responderContractAddress: getResponderContractAddress(MidnightNetwork.Preview),
+      mpcRootPublicKey: getMpcRootPublicKey(MidnightNetwork.Preview),
+    },
+  },
+  {
     name: 'each variable overrides its published value on preprod',
     networkId: MidnightNetwork.Preprod,
     env: {
