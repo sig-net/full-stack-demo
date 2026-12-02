@@ -898,6 +898,9 @@ midnight-js provider set, so the SDK balances and submits a call itself, and it 
 when nothing has. The wallet's public keys go into every permissionless circuit call it will later
 balance. The wallet must hold NIGHT registered for DUST on the configured network. On the local
 stack it is one of the wallets the stack's test harness funded.
+The wallet opens from its sync state saved in Postgres when that state is valid for it and its
+chain, and keeps that state current while it runs. The backend's `stop()` stops it, and the local
+NIGHT faucet's wallet likewise, which saves each one's sync state a last time.
 
 ### Vault circuits and ledger
 

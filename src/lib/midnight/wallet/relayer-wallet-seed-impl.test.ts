@@ -3,10 +3,11 @@ import type { FacadeState, WalletFacade } from '@midnightntwrk/wallet-sdk-facade
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { MIDNIGHT_NETWORK_DEFAULTS } from '@/lib/config/midnight-network-config'
-import {
-  RelayerWalletSeedImpl,
-  type StartSyncedFacade,
-} from '@/lib/midnight/wallet/relayer-wallet-seed-impl'
+import { RelayerWalletSeedImpl } from '@/lib/midnight/wallet/relayer-wallet-seed-impl'
+import type {
+  OpenedCachedWallet,
+  OpenWallet,
+} from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
 import type { WalletSyncProgress } from '@/lib/midnight/wallet/wallet-sync-progress'
 import { mock } from '@/lib/testing/mock'
 import { RecordingLogger } from '@/lib/testing/recording-logger'
@@ -17,20 +18,21 @@ const DUST = 7n
 const coin = (generatedNow: bigint): DustWalletTypes.DustFullInfo =>
   mock<DustWalletTypes.DustFullInfo>('DustFullInfo', { generatedNow })
 
-const syncedFacade = (): Promise<WalletFacade> =>
-  Promise.resolve(
-    mock<WalletFacade>('WalletFacade', {
-      waitForSyncedState: () =>
-        Promise.resolve(
-          mock<FacadeState>('FacadeState', {
-            dust: mock<FacadeState['dust']>('DustWalletState', {
-              totalCoins: [coin(3n), coin(4n)],
-            }),
+const syncedWallet = (): OpenedCachedWallet => ({
+  facade: mock<WalletFacade>('WalletFacade', {
+    waitForSyncedState: () =>
+      Promise.resolve(
+        mock<FacadeState>('FacadeState', {
+          dust: mock<FacadeState['dust']>('DustWalletState', {
+            totalCoins: [coin(3n), coin(4n)],
           }),
-        ),
-    }),
-  )
-const syncing = (): Promise<WalletFacade> => new Promise(() => undefined)
+        }),
+      ),
+  }),
+  stop: () => Promise.resolve(),
+})
+const synced = (): Promise<OpenedCachedWallet> => Promise.resolve(syncedWallet())
+const syncing = (): Promise<OpenedCachedWallet> => new Promise(() => undefined)
 const PROGRESS: WalletSyncProgress = {
   shielded: { applied: 160295n, head: 160295n, synced: true },
   unshielded: { applied: 0n, head: 0n, synced: false },
@@ -38,11 +40,11 @@ const PROGRESS: WalletSyncProgress = {
 }
 const syncingWithProgress = (
   onProgress: (progress: WalletSyncProgress) => void,
-): Promise<WalletFacade> => {
+): Promise<OpenedCachedWallet> => {
   onProgress(PROGRESS)
   return syncing()
 }
-const failing = (): Promise<WalletFacade> => Promise.reject(new Error('indexer down'))
+const failing = (): Promise<OpenedCachedWallet> => Promise.reject(new Error('indexer down'))
 
 /** Lets a settled start's handlers run before the next call. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
@@ -51,7 +53,7 @@ describe('RelayerWalletSeedImpl.dustBalance', () => {
   test.each<{
     name: string
     /** The outcome of each start, in the order the wallet asks for them. */
-    starts: ((onProgress: (progress: WalletSyncProgress) => void) => Promise<WalletFacade>)[]
+    starts: ((onProgress: (progress: WalletSyncProgress) => void) => Promise<OpenedCachedWallet>)[]
     /** What runs before the call under test. */
     before: (wallet: RelayerWalletSeedImpl) => Promise<void>
     expected: { balance: bigint } | { refusal: string }
@@ -89,7 +91,7 @@ describe('RelayerWalletSeedImpl.dustBalance', () => {
     },
     {
       name: 'a synced wallet answers its DUST, the coins in flight included',
-      starts: [syncedFacade],
+      starts: [synced],
       before: (wallet) => wallet.start(),
       expected: { balance: DUST },
       startCount: 1,
@@ -105,7 +107,7 @@ describe('RelayerWalletSeedImpl.dustBalance', () => {
     },
   ])('$name', async ({ starts, before, expected, startCount }) => {
     let started = 0
-    const startFacade: StartSyncedFacade = (_keys, _config, onProgress) => {
+    const open: OpenWallet = (_keys, onProgress) => {
       const start = starts[started]
       started += 1
       if (start === undefined) throw new Error('the test scripted no further start')
@@ -114,7 +116,7 @@ describe('RelayerWalletSeedImpl.dustBalance', () => {
     const wallet = new RelayerWalletSeedImpl(
       MIDNIGHT_NETWORK_DEFAULTS.undeployed,
       SEED,
-      startFacade,
+      open,
       new RecordingLogger(),
     )
     await before(wallet)
@@ -158,7 +160,7 @@ describe('RelayerWalletSeedImpl sync logging', () => {
     const wallet = new RelayerWalletSeedImpl(
       MIDNIGHT_NETWORK_DEFAULTS.undeployed,
       SEED,
-      (_keys, _config, onProgress) => {
+      (_keys, onProgress) => {
         for (const at of reportsAt) {
           vi.setSystemTime(at)
           onProgress(PROGRESS)
@@ -183,3 +185,93 @@ describe('RelayerWalletSeedImpl sync logging', () => {
     })
   })
 })
+
+describe('RelayerWalletSeedImpl.stop', () => {
+  test.each<{
+    name: string
+    run: (wallet: RelayerWalletSeedImpl) => Promise<void>
+    /** The opens the wallet asks for, in order. */
+    opens: ((signal: AbortSignal) => Promise<OpenedCachedWallet>)[]
+    expected: { opens: number; stops: number; aborted: boolean[] }
+  }>([
+    {
+      name: 'stop stops the opened wallet',
+      opens: [() => Promise.resolve(syncedWallet())],
+      run: async (wallet) => {
+        await wallet.start()
+        await wallet.stop()
+      },
+      expected: { opens: 1, stops: 1, aborted: [false] },
+    },
+    {
+      name: 'stop during a start aborts the open and does not reject',
+      opens: [
+        (signal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              reject(signal.reason)
+            })
+          }),
+      ],
+      run: async (wallet) => {
+        const start = wallet.start()
+        await settle()
+        await expect(wallet.stop()).resolves.toBeUndefined()
+        await expect(start).rejects.toThrow('The relayer wallet was stopped')
+      },
+      expected: { opens: 1, stops: 0, aborted: [true] },
+    },
+    {
+      name: 'stop before any start does nothing',
+      opens: [],
+      run: async (wallet) => {
+        await expect(wallet.stop()).resolves.toBeUndefined()
+      },
+      expected: { opens: 0, stops: 0, aborted: [] },
+    },
+    {
+      name: 'a call after a stop opens the wallet again',
+      opens: [() => Promise.resolve(syncedWallet()), () => Promise.resolve(syncedWallet())],
+      run: async (wallet) => {
+        await wallet.start()
+        await wallet.stop()
+        await expect(wallet.dustBalance()).rejects.toThrow(
+          'The relayer wallet is still synchronising.',
+        )
+        await wallet.start()
+        await expect(wallet.dustBalance()).resolves.toBe(DUST)
+      },
+      expected: { opens: 2, stops: 1, aborted: [false, false] },
+    },
+  ])('$name', async ({ opens, run, expected }) => {
+    const opened: OpenedWallets = { stops: 0, signals: [] }
+    const open: OpenWallet = (_keys, _onProgress, signal) => {
+      const next = opens[opened.signals.length]
+      opened.signals.push(signal)
+      if (next === undefined) throw new Error('the test scripted no further open')
+      return next(signal).then((wallet) => ({
+        facade: wallet.facade,
+        stop: async () => {
+          opened.stops += 1
+          await wallet.stop()
+        },
+      }))
+    }
+    const wallet = new RelayerWalletSeedImpl(
+      MIDNIGHT_NETWORK_DEFAULTS.undeployed,
+      SEED,
+      open,
+      new RecordingLogger(),
+    )
+    await run(wallet)
+    expect(opened.signals).toHaveLength(expected.opens)
+    expect(opened.stops).toBe(expected.stops)
+    expect(opened.signals.map((signal) => signal.aborted)).toEqual(expected.aborted)
+  })
+})
+
+/** What the scripted opens of one case saw. */
+interface OpenedWallets {
+  stops: number
+  signals: AbortSignal[]
+}
