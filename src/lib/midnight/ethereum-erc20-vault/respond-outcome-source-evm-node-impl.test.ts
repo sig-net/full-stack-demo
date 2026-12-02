@@ -38,7 +38,7 @@ import { RecordingLogger } from '@/lib/testing/recording-logger'
 
 /** A transfer request whose output schema is the vault's single bool, as the send circuit records it. */
 const REQUEST: SignBidirectionalEvent = {
-  keyVersion: 1n,
+  keyVersion: 2n,
   sender: { bytes: new Uint8Array(32).fill(5) },
   path: new Uint8Array(32),
   algo: MPCSignatureAlgorithm.ecdsa,
