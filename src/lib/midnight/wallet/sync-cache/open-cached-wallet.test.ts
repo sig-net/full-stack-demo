@@ -459,7 +459,7 @@ test('a store that cannot be read is logged and the wallet syncs from scratch', 
     {
       level: 'warn',
       message: 'wallet sync state not read',
-      fields: { networkId: NETWORK, err: unreadable },
+      fields: { networkId: NETWORK, err: new Error('Error') },
     },
   ])
 })
@@ -480,9 +480,50 @@ test('a refused state that cannot be removed is logged and the wallet still open
     {
       level: 'warn',
       message: 'wallet sync state not removed',
-      fields: { networkId: NETWORK, err: stuck },
+      fields: { networkId: NETWORK, err: new Error('Error') },
     },
   ])
+})
+
+describe('a store failure whose text holds the unshielded address', () => {
+  test.each<{
+    name: string
+    held: string | undefined
+    fault: 'read' | 'remove'
+    message: string
+  }>([
+    {
+      name: 'a failed read logs the kind of the error and none of its text',
+      held: undefined,
+      fault: 'read',
+      message: 'wallet sync state not read',
+    },
+    {
+      name: 'a failed removal logs the kind of the error and none of its text',
+      held: 'not json',
+      fault: 'remove',
+      message: 'wallet sync state not removed',
+    },
+  ])('$name', async ({ held, fault, message }) => {
+    const address = fixture.identity.addresses.unshielded
+    const failure = new Error(`Failed query: select from wallet_sync_state\nparams: ${address}`, {
+      cause: Object.assign(new Error(`no connection for ${address}`), { code: 'ECONNREFUSED' }),
+    })
+    const subject = harness({
+      memory: held === undefined ? undefined : await storeHolding(held),
+      faults: { [fault]: failure },
+    })
+    await subject.open()
+
+    const line = subject.logger.lines.find((logged) => logged.message === message)
+    expect(line).toEqual({
+      level: 'warn',
+      message,
+      fields: { networkId: NETWORK, err: new Error('Error caused by Error [ECONNREFUSED]') },
+    })
+    expect(line?.fields.err?.cause).toBeUndefined()
+    expect(sharesRun(line?.fields.err?.message ?? '', address, 16)).toBe(false)
+  })
 })
 
 test('reports sync progress while the facade syncs', async () => {
@@ -731,3 +772,11 @@ test('stop writes the state once more and then stops the facade', async () => {
   expect(subject.events).toEqual(['write', 'facade stopped'])
   expect((await storedEnvelope(subject.memory)).snapshots).toEqual(advanced)
 })
+
+/** Whether `text` holds a run of `length` characters that `source` holds too. */
+function sharesRun(text: string, source: string, length: number): boolean {
+  for (let start = 0; start + length <= text.length; start += 1) {
+    if (source.includes(text.slice(start, start + length))) return true
+  }
+  return false
+}

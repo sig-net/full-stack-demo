@@ -1,4 +1,5 @@
 import { caughtError, type Logger } from '@/lib/logging/logger'
+import { storeFailureOf } from '@/lib/midnight/wallet/sync-cache/store-failure'
 import {
   sealWalletSyncEnvelope,
   type WalletSyncFields,
@@ -140,7 +141,15 @@ export class WalletSyncWriter {
         savedAt: new Date().toISOString(),
         snapshots: captured,
       })
-      await this.store.write(this.key, JSON.stringify(envelope))
+      try {
+        await this.store.write(this.key, JSON.stringify(envelope))
+      } catch (caught) {
+        this.logger.warn('wallet sync state write failed', {
+          networkId: this.header.networkId,
+          err: storeFailureOf(caught),
+        })
+        return false
+      }
       this.lastWritten = captured
       return true
     } catch (caught) {
