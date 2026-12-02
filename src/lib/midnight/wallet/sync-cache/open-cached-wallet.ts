@@ -29,7 +29,8 @@ import {
 /**
  * Opens a wallet facade started and synced, resuming from the state saved in `params.store` when
  * it is valid for this wallet and its chain, and keeps that state current while the wallet runs: on
- * an interval, once when the first sync completes, and on {@link OpenedCachedWallet.stop}.
+ * an interval, once when the first sync completes, and on {@link OpenedCachedWallet.stop}. An open
+ * that fails or is aborted stops the facade it built and writes no state.
  *
  * @param seams - The SDK calls a test replaces.
  * @throws {Error} If the chain cannot be read, a deployed network's indexer is behind the saved
@@ -40,50 +41,21 @@ export async function openCachedWallet(
   params: OpenCachedWalletParams,
   seams: CachedWalletSeams = SDK_SEAMS,
 ): Promise<OpenedCachedWallet> {
-  const { keys, config, syncBatchSize, store, chain, logger, signal } = params
+  const { keys, config, syncBatchSize, store, logger, signal } = params
+  signal?.throwIfAborted()
   const onProgress = params.onProgress ?? (() => undefined)
   const { networkId } = config
   const { addresses } = walletSyncIdentityOf(keys, networkId, SKIP_LEDGER_V8_DUST_HISTORY)
   const key: WalletSyncKey = { networkId, unshieldedAddress: addresses.unshielded }
-
-  const restored = await loadWalletSyncState(params, key)
-  const chainAnchor = await readChainAnchor(chain)
-  if (chainAnchor === undefined) {
-    logger.info('wallet sync state not kept: no block past genesis', { networkId })
-  }
-
-  const history = restored?.history ?? newWalletHistory()
-  const facade = await seams.initialise(
-    keys,
-    config,
-    syncBatchSize,
-    restored === undefined ? { history } : { restored },
-  )
-  const writer =
-    chainAnchor === undefined
-      ? undefined
-      : new WalletSyncWriter(
-          store,
-          key,
-          {
-            formatVersion: WALLET_SYNC_FORMAT_VERSION,
-            networkId,
-            addresses,
-            chainAnchor,
-            skipLedgerV8DustHistory: SKIP_LEDGER_V8_DUST_HISTORY,
-          },
-          () => seams.capture(facade, history),
-          logger,
-          restored?.snapshots,
-        )
-
-  let stopping: Promise<void> | undefined
-  const stop = (): Promise<void> => {
-    stopping ??= (async () => {
-      await writer?.stop()
-      await facade.stop()
-    })()
-    return stopping
+  const chain: WalletSyncChain = {
+    readBlock: async (height) => {
+      signal?.throwIfAborted()
+      return params.chain.readBlock(height, signal)
+    },
+    readTip: async () => {
+      signal?.throwIfAborted()
+      return params.chain.readTip(signal)
+    },
   }
 
   let onAbort = (): void => undefined
@@ -92,31 +64,85 @@ export async function openCachedWallet(
       reject(signal?.reason)
     }
   })
+  // An abort between two races rejects this promise while nothing awaits it.
+  aborted.catch(() => undefined)
   signal?.addEventListener('abort', onAbort)
+
+  let facade: WalletFacade | undefined
+  let writer: WalletSyncWriter | undefined
   let subscription: { unsubscribe(): void } | undefined
-  const sync = async (): Promise<void> => {
-    signal?.throwIfAborted()
-    await facade.start(keys.seeds)
-    // An abort during the start has already run stop(), which a writer started here would outlive.
-    signal?.throwIfAborted()
-    writer?.start()
-    subscription = facade.state().subscribe((state) => {
-      onProgress(walletSyncProgress(state))
-    })
-    await facade.waitForSyncedState()
+  const stopFacade = async (running: WalletFacade): Promise<void> => {
+    try {
+      await running.stop()
+    } catch (caught) {
+      logger.warn('wallet facade stop failed', { networkId, err: caughtError(caught) })
+    }
   }
   try {
+    const restored = await Promise.race([loadWalletSyncState({ ...params, chain }, key), aborted])
+    const chainAnchor = await Promise.race([readChainAnchor(chain, signal), aborted])
+    if (chainAnchor === undefined) {
+      logger.info('wallet sync state not kept: no block past genesis', { networkId })
+    }
+
+    const history = restored?.history ?? newWalletHistory()
+    const built = await seams.initialise(
+      keys,
+      config,
+      syncBatchSize,
+      restored === undefined ? { history } : { restored },
+    )
+    facade = built
+    signal?.throwIfAborted()
+    writer =
+      chainAnchor === undefined
+        ? undefined
+        : new WalletSyncWriter(
+            store,
+            key,
+            {
+              formatVersion: WALLET_SYNC_FORMAT_VERSION,
+              networkId,
+              addresses,
+              chainAnchor,
+              skipLedgerV8DustHistory: SKIP_LEDGER_V8_DUST_HISTORY,
+            },
+            () => seams.capture(built, history),
+            logger,
+            restored?.snapshots,
+          )
+    const sync = async (): Promise<void> => {
+      await built.start(keys.seeds)
+      // An abort during the start has already run the catch below, which a writer or a subscription started here would outlive.
+      signal?.throwIfAborted()
+      writer?.start()
+      subscription = built.state().subscribe((state) => {
+        onProgress(walletSyncProgress(state))
+      })
+      await built.waitForSyncedState()
+    }
     await Promise.race([sync(), aborted])
   } catch (caught) {
-    // A stop that fails here would replace the failure the caller needs.
-    await stop().catch(() => undefined)
+    // A wallet that never synced has no state worth saving, and cancel() captures nothing.
+    await writer?.cancel()
+    if (facade !== undefined) await stopFacade(facade)
     throw caught
   } finally {
     subscription?.unsubscribe()
     signal?.removeEventListener('abort', onAbort)
   }
   await writer?.flush(true)
-  return { facade, stop }
+
+  const opened = facade
+  let stopping: Promise<void> | undefined
+  const stop = (): Promise<void> => {
+    stopping ??= (async () => {
+      await writer?.stop()
+      await stopFacade(opened)
+    })()
+    return stopping
+  }
+  return { facade: opened, stop }
 }
 
 /** The wallet {@link openCachedWallet} opens and where its sync state is kept. */
@@ -133,14 +159,14 @@ export interface OpenCachedWalletParams {
   readonly logger: Logger
   /** Receives each position of the first sync. */
   readonly onProgress?: (progress: WalletSyncProgress) => void
-  /** Aborting it before the first sync completes stops the wallet and rejects the open. */
+  /** Aborting it before the first sync completes rejects the open with its reason, ends the open's chain reads and stops the facade with no state written. */
   readonly signal?: AbortSignal
 }
 
 /** A wallet opened by {@link openCachedWallet}. */
 export interface OpenedCachedWallet {
   readonly facade: WalletFacade
-  /** Writes the sync state one last time if it changed, then stops the facade, once however often it is called. */
+  /** Writes the sync state one last time if it changed, then stops the facade, once however often it is called, and resolves with a failed facade stop logged. */
   stop(): Promise<void>
 }
 
@@ -168,9 +194,10 @@ export type OpenWallet = (
  *
  * @returns The restored state, or undefined when the wallet syncs from scratch.
  * @throws {Error} If the validation cannot read the chain.
+ * @throws `signal`'s reason, if it has aborted by the end of the read or of the validation, before anything is logged or removed.
  */
 async function loadWalletSyncState(
-  { keys, config, syncBatchSize, store, chain, logger }: OpenCachedWalletParams,
+  { keys, config, syncBatchSize, store, chain, logger, signal }: OpenCachedWalletParams,
   key: WalletSyncKey,
 ): Promise<RestoredWalletState | undefined> {
   const { networkId } = config
@@ -178,11 +205,14 @@ async function loadWalletSyncState(
   try {
     text = await store.read(key)
   } catch (caught) {
+    signal?.throwIfAborted()
     logger.warn('wallet sync state not read', { networkId, err: caughtError(caught) })
     return undefined
   }
+  signal?.throwIfAborted()
   if (text === undefined) return undefined
   const validated = await validateWalletSyncState(text, keys, config, syncBatchSize, chain)
+  signal?.throwIfAborted()
   if ('snapshots' in validated) {
     logger.info('wallet sync state restored', { networkId })
     return validated
