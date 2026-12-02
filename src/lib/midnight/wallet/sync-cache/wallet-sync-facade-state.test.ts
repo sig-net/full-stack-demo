@@ -1,6 +1,7 @@
 import { Lifecycle } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle'
 import { Either } from 'effect'
 import { beforeAll, describe, expect, test } from 'vitest'
+import { z } from 'zod'
 
 import { initialiseWalletFacade, SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
 import {
@@ -37,6 +38,23 @@ function withState(snapshot: string, state: unknown): string {
   const parsed: unknown = JSON.parse(snapshot)
   if (typeof parsed !== 'object' || parsed === null) throw new Error('not a JSON object')
   return JSON.stringify({ ...parsed, state })
+}
+
+const lifecycleRecordsSchema = z.looseObject({
+  records: z.tuple([z.looseObject({ tx: z.string().min(64) })]),
+})
+
+/** The lifecycle records of one transaction, with that transaction wrapped in an object the SDK's parser refuses. */
+function wrappedLifecycleTransaction(snapshot: string): {
+  readonly transaction: string
+  readonly snapshot: string
+} {
+  const parsed = lifecycleRecordsSchema.parse(JSON.parse(snapshot))
+  const [record] = parsed.records
+  return {
+    transaction: record.tx,
+    snapshot: JSON.stringify({ ...parsed, records: [{ ...record, tx: { wrapped: record.tx } }] }),
+  }
 }
 
 async function restored(envelope: WalletSyncEnvelope): Promise<RestoredWalletState> {
@@ -134,9 +152,26 @@ describe('restoreWalletState', () => {
       SYNC_BATCH_SIZES.server,
     )
     expect(refusal).toMatchObject({ rejection: 'snapshot-unreadable' })
-    expect('detail' in refusal ? refusal.detail : '').toContain(
-      `the ${part} snapshot cannot be restored: `,
+    const detail = 'detail' in refusal ? refusal.detail : ''
+    expect(detail).toMatch(/^the [a-z ]+ snapshot cannot be restored: [\w@/.-]+$/)
+    expect(detail).toContain(`the ${part} snapshot cannot be restored: `)
+  })
+
+  test('a lifecycle record the SDK cannot parse keeps its transaction out of the detail', async () => {
+    const { transaction, snapshot } = wrappedLifecycleTransaction(
+      fixture.withLifecycleRecord.snapshots.transactionLifecycle,
     )
+    expect(snapshot).toContain(transaction)
+    const refusal = await restoreWalletState(
+      await withSnapshots({ transactionLifecycle: snapshot }),
+      WALLET_SYNC_FIXTURE_CONFIG,
+      SYNC_BATCH_SIZES.server,
+    )
+    expect(refusal).toMatchObject({ rejection: 'snapshot-unreadable' })
+    const detail = 'detail' in refusal ? refusal.detail : ''
+    expect(detail).toMatch(/^the transaction lifecycle snapshot cannot be restored: [\w@/.-]+$/)
+    expect(detail).not.toContain(transaction)
+    expect(detail).not.toContain(transaction.slice(0, 32))
   })
 })
 

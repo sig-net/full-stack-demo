@@ -53,22 +53,26 @@ export async function restoreWalletState(
   classes: TrialWalletClasses = SDK_WALLET_CLASSES,
 ): Promise<RestoredWalletState | WalletSyncRefusal> {
   const { snapshots } = envelope
-  const unreadable = (part: string, reason: string): WalletSyncRefusal => ({
+  // The SDK's error quotes the snapshot it could not parse, transactions included, so only its kind is read.
+  const unreadable = (
+    part: string,
+    error: { readonly _tag?: unknown; readonly name: string },
+  ): WalletSyncRefusal => ({
     rejection: 'snapshot-unreadable',
-    detail: `the ${part} snapshot cannot be restored: ${reason}`,
+    detail: `the ${part} snapshot cannot be restored: ${typeof error._tag === 'string' ? error._tag : error.name}`,
   })
   const history = InMemoryTransactionHistoryStorage.tryRestore(
     snapshots.transactionHistory,
     WalletEntrySchema,
     mergeWalletEntries,
   )
-  if (Either.isLeft(history)) return unreadable('transaction history', history.left.message)
+  if (Either.isLeft(history)) return unreadable('transaction history', history.left)
   const cfg = WalletFacade.resolveConfiguration(walletFacadeConfiguration(config, history.right))
   const lifecycle = Lifecycle.deserialize(
     snapshots.transactionLifecycle,
     lifecycleTransactionTraits(cfg.forks.v9),
   )
-  if (Either.isLeft(lifecycle)) return unreadable('transaction lifecycle', lifecycle.left.message)
+  if (Either.isLeft(lifecycle)) return unreadable('transaction lifecycle', lifecycle.left)
   const shielded = classes.shielded(cfg, syncBatchSize).tryRestore(snapshots.shielded)
   const unshielded = classes.unshielded(cfg, syncBatchSize).tryRestore(snapshots.unshielded)
   const dust = classes.dust(cfg, syncBatchSize).tryRestore(snapshots.dust)
@@ -77,9 +81,9 @@ export async function restoreWalletState(
     Either.isRight(unshielded) ? unshielded.right.stop() : undefined,
     Either.isRight(dust) ? dust.right.stop() : undefined,
   ])
-  if (Either.isLeft(shielded)) return unreadable('shielded', shielded.left.message)
-  if (Either.isLeft(unshielded)) return unreadable('unshielded', unshielded.left.message)
-  if (Either.isLeft(dust)) return unreadable('dust', dust.left.message)
+  if (Either.isLeft(shielded)) return unreadable('shielded', shielded.left)
+  if (Either.isLeft(unshielded)) return unreadable('unshielded', unshielded.left)
+  if (Either.isLeft(dust)) return unreadable('dust', dust.left)
   return {
     snapshots,
     savedAt: envelope.savedAt,

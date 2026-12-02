@@ -24,22 +24,29 @@ export function indexerWalletSyncChain(
     text: string,
     height: number | undefined,
     blockSchema: z.ZodType<T>,
-  ): Promise<T | undefined> => indexerBlockQuery(indexerURL, request, text, height, blockSchema)
-  const readTipBlock = (height?: number): Promise<TipBlock | undefined> =>
+    signal: AbortSignal | undefined,
+  ): Promise<T | undefined> =>
+    indexerBlockQuery(indexerURL, request, text, height, blockSchema, signal)
+  const readTipBlock = (
+    height: number | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<TipBlock | undefined> =>
     query(
       'query WalletCacheTip($offset: BlockOffset) { block(offset: $offset) { height hash transactions { id zswapLedgerEvents { maxId } dustLedgerEvents { maxId } } } }',
       height,
       tipBlockSchema,
+      signal,
     )
   return {
-    readBlock: (height) =>
+    readBlock: (height, signal) =>
       query(
         'query WalletCacheBlock($offset: BlockOffset) { block(offset: $offset) { height hash } }',
         height,
         chainBlockSchema,
+        signal,
       ),
-    async readTip(): Promise<ChainTip> {
-      const tip = await readTipBlock()
+    async readTip(signal): Promise<ChainTip> {
+      const tip = await readTipBlock(undefined, signal)
       if (tip === undefined) {
         throw new Error(`indexer ${redactUrlQuery(indexerURL)} reports no latest block`)
       }
@@ -50,7 +57,7 @@ export function indexerWalletSyncChain(
         depth < TIP_TRANSACTION_SEARCH_DEPTH && tip.height - depth >= 0;
         depth++
       ) {
-        const block = depth === 0 ? tip : await readTipBlock(tip.height - depth)
+        const block = depth === 0 ? tip : await readTipBlock(tip.height - depth, signal)
         const transactions = block?.transactions ?? []
         if (transactions.length === 0) continue
         lastTransactionId = BigInt(Math.max(...transactions.map((transaction) => transaction.id)))
@@ -73,13 +80,19 @@ export function indexerWalletSyncChain(
  * the next.
  *
  * @param chain - Reads the wallet's chain.
+ * @param signal - Ends both reads when it aborts.
  * @returns The anchor, or undefined while the latest block is the genesis block.
  * @throws {Error} If the chain cannot be reached or reports no genesis or latest block.
+ * @throws `signal`'s reason, once it aborts.
  */
 export async function readChainAnchor(
   chain: WalletSyncChain,
+  signal?: AbortSignal,
 ): Promise<WalletSyncChainAnchor | undefined> {
-  const [genesis, latest] = await Promise.all([chain.readBlock(0), chain.readBlock()])
+  const [genesis, latest] = await Promise.all([
+    chain.readBlock(0, signal),
+    chain.readBlock(undefined, signal),
+  ])
   if (genesis === undefined || latest === undefined) {
     throw new Error('the indexer reports no genesis or latest block to anchor a sync state to')
   }
@@ -116,13 +129,17 @@ async function indexerBlockQuery<T>(
   query: string,
   height: number | undefined,
   blockSchema: z.ZodType<T>,
+  signal: AbortSignal | undefined,
 ): Promise<T | undefined> {
   const indexer = redactUrlQuery(indexerURL)
+  signal?.throwIfAborted()
   const response = await request(indexerURL, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query, variables: height === undefined ? {} : { offset: { height } } }),
+    signal,
   }).catch((error: unknown) => {
+    signal?.throwIfAborted()
     // The request's own error can quote the URL it was sent to, query and all.
     const message = error instanceof Error ? error.message : String(error)
     const queryStart = indexerURL.indexOf('?')
@@ -134,7 +151,10 @@ async function indexerBlockQuery<T>(
       cause: new Error(redacted),
     })
   })
-  const text = await response.text()
+  const text = await response.text().catch((error: unknown) => {
+    signal?.throwIfAborted()
+    throw error
+  })
   if (!response.ok) {
     throw new Error(
       `indexer ${indexer} answered the block query with HTTP ${String(response.status)}`,
