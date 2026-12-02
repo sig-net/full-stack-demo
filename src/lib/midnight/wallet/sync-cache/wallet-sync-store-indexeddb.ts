@@ -35,6 +35,13 @@ export class IndexedDbWalletSyncStore implements WalletSyncStore {
     })
   }
 
+  /** Clears the saved state of every wallet and network at once. */
+  removeAll(): Promise<void> {
+    return this.transact('readwrite', (store) => {
+      store.clear()
+    })
+  }
+
   private async transact(
     mode: IDBTransactionMode,
     run: (store: IDBObjectStore) => void,
