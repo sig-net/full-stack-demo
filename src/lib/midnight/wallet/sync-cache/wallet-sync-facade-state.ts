@@ -57,10 +57,14 @@ export async function restoreWalletState(
   const unreadable = (
     part: string,
     error: { readonly _tag?: unknown; readonly name: string },
-  ): WalletSyncRefusal => ({
-    rejection: 'snapshot-unreadable',
-    detail: `the ${part} snapshot cannot be restored: ${typeof error._tag === 'string' ? error._tag : error.name}`,
-  })
+  ): WalletSyncRefusal => {
+    // oxlint-disable-next-line no-underscore-dangle -- `_tag` is where the SDK's tagged errors name their kind.
+    const kind = typeof error._tag === 'string' ? error._tag : error.name
+    return {
+      rejection: 'snapshot-unreadable',
+      detail: `the ${part} snapshot cannot be restored: ${kind}`,
+    }
+  }
   const history = InMemoryTransactionHistoryStorage.tryRestore(
     snapshots.transactionHistory,
     WalletEntrySchema,
