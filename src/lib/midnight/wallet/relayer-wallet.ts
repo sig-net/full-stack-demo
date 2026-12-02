@@ -32,4 +32,10 @@ export interface RelayerWallet {
    * the wallet when nothing has, and a failed start is dropped so the next call retries.
    */
   provider(): Promise<WalletProvider & MidnightProvider>
+  /**
+   * Aborts a start in progress or stops the started wallet, which saves its sync state one last
+   * time, and forgets the start so that a later call opens the wallet again. Resolves at once
+   * when nothing was started, and never rejects because an aborted start did.
+   */
+  stop(): Promise<void>
 }
