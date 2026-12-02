@@ -16,7 +16,7 @@ import {
 import { useConfig } from '@/components/contexts/ConfigContext'
 import type { Logger } from '@/lib/logging/logger'
 import { ConsoleLogger } from '@/lib/logging/logger-console'
-import { forgetSeedWallet, watchStoredSeedCleared } from '@/lib/midnight/wallet/forget-seed-wallet'
+import { forgetSeedWallet, watchStoredSeedChanged } from '@/lib/midnight/wallet/forget-seed-wallet'
 import { seedStorage } from '@/lib/midnight/wallet/seed-storage'
 import { IndexedDbWalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store-indexeddb'
 import type { Wallet, WalletAddresses } from '@/lib/midnight/wallet/wallet'
@@ -72,11 +72,13 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     generation.current += 1
     setPublishedGeneration(generation.current)
     const forgotten = active.current
+    const forgottenSeed = installedSeed.current
     active.current = null
     installedSeed.current = null
     inFlight.current = null
-    // The references are cleared first, so the stored seed's watcher finds the page not connected.
-    seedStorage.clear()
+    // The references are cleared first, so the stored seed's watcher finds no installed seed, and
+    // a seed another tab installed is left in place, since clearing it would disconnect that tab.
+    if (forgottenSeed === null || seedStorage.read() === forgottenSeed) seedStorage.clear()
     const { store, logger } = seedWalletSyncCache()
     void forgetSeedWallet(forgotten, store, logger)
     setWallet(null)
@@ -116,6 +118,7 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     }
     setError(null)
     const attempt = generation.current
+    // Installed before the write, so this page's own write never fires its watcher.
     installedSeed.current = seed
     seedStorage.write(seed)
     setConnecting(true)
@@ -167,7 +170,7 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
           active.current = null
           installedSeed.current = null
           inFlight.current = null
-          // The references are cleared first, so the stored seed's watcher finds the page not connected.
+          // The references are cleared first, so the stored seed's watcher finds no installed seed.
           seedStorage.clear()
           const { store, logger } = seedWalletSyncCache()
           void forgetSeedWallet(failed, store, logger)
@@ -208,17 +211,17 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     }
   }, [])
 
-  const onStoredSeedCleared = useEffectEvent(() => {
+  const onStoredSeedChanged = useEffectEvent(() => {
     disconnect()
   })
 
   useEffect(
     () =>
-      watchStoredSeedCleared(
+      watchStoredSeedChanged(
         seedStorage,
-        () => active.current !== null || inFlight.current !== null,
+        () => installedSeed.current,
         () => {
-          onStoredSeedCleared()
+          onStoredSeedChanged()
         },
       ),
     [],

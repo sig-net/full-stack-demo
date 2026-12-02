@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 import { MIDNIGHT_NETWORK_DEFAULTS } from '@/lib/config/midnight-network-config'
 import type { LocalStorageSlot } from '@/lib/local-storage-slot'
 import type { LogFields } from '@/lib/logging/logger'
-import { forgetSeedWallet, watchStoredSeedCleared } from '@/lib/midnight/wallet/forget-seed-wallet'
+import { forgetSeedWallet, watchStoredSeedChanged } from '@/lib/midnight/wallet/forget-seed-wallet'
 import { SeedWallet } from '@/lib/midnight/wallet/seed-wallet'
 import type { WalletSyncKey } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store'
 import { IndexedDbWalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store-indexeddb'
@@ -15,6 +15,7 @@ import { RecordingLogger } from '@/lib/testing/recording-logger'
 
 const CONFIG = MIDNIGHT_NETWORK_DEFAULTS.undeployed
 const SEED = `${'00'.repeat(31)}01`
+const OTHER_SEED = `${'00'.repeat(31)}02`
 const KEY: WalletSyncKey = { networkId: CONFIG.networkId, unshieldedAddress: 'address-1' }
 const OTHER_KEY: WalletSyncKey = { networkId: CONFIG.networkId, unshieldedAddress: 'address-2' }
 
@@ -132,55 +133,64 @@ test.each<{
   name: string
   /** What the slot holds when the watch starts. */
   stored: string | null
-  connected: boolean
+  installed: string | null
   /** Whether the watch is ended before the change. */
   ended?: boolean
   change: (slot: LocalStorageSlot) => void
   expectedCalls: number
 }>([
   {
-    name: 'a seed cleared while the page is not connected calls nothing',
+    name: "a seed replaced by another tab disconnects this tab's wallet",
     stored: SEED,
-    connected: false,
+    installed: SEED,
     change: (slot) => {
-      slot.clear()
+      slot.write(OTHER_SEED)
     },
-    expectedCalls: 0,
+    expectedCalls: 1,
   },
   {
-    name: 'a seed that is still stored calls nothing',
-    stored: null,
-    connected: true,
-    change: (slot) => {
-      slot.write(SEED)
-    },
-    expectedCalls: 0,
-  },
-  {
-    name: 'a seed cleared while the page is connected calls once',
+    name: 'a seed cleared while the page holds a wallet calls once',
     stored: SEED,
-    connected: true,
+    installed: SEED,
     change: (slot) => {
       slot.clear()
     },
     expectedCalls: 1,
   },
   {
+    name: "the page's own seed in the slot calls nothing",
+    stored: null,
+    installed: SEED,
+    change: (slot) => {
+      slot.write(SEED)
+    },
+    expectedCalls: 0,
+  },
+  {
+    name: 'a change while the page holds no wallet calls nothing',
+    stored: SEED,
+    installed: null,
+    change: (slot) => {
+      slot.write(OTHER_SEED)
+    },
+    expectedCalls: 0,
+  },
+  {
     name: 'a watch that was ended calls nothing',
     stored: SEED,
-    connected: true,
+    installed: SEED,
     ended: true,
     change: (slot) => {
       slot.clear()
     },
     expectedCalls: 0,
   },
-])('$name', ({ stored, connected, ended = false, change, expectedCalls }) => {
+])('$name', ({ stored, installed, ended = false, change, expectedCalls }) => {
   const slot = sharedSlot(stored)
   let calls = 0
-  const end = watchStoredSeedCleared(
+  const end = watchStoredSeedChanged(
     slot,
-    () => connected,
+    () => installed,
     () => {
       calls += 1
     },
@@ -201,21 +211,20 @@ test("a seed cleared by another tab disconnects this tab's wallet and leaves no 
   const storeB = new IndexedDbWalletSyncStore(factory)
   await storeA.write(KEY, 'saved')
   const walletB = walletWritingOnDisconnect(storeB, events)
-  let connectedB = true
+  let installedB: string | null = SEED
   let forgettingB: Promise<void> | undefined
-  watchStoredSeedCleared(
+  watchStoredSeedChanged(
     slot,
-    () => connectedB,
+    () => installedB,
     () => {
       events.push('B cleared')
-      connectedB = false
-      slot.clear()
+      installedB = null
       forgettingB = forgetSeedWallet(walletB, storeB, logger)
     },
   )
-  watchStoredSeedCleared(
+  watchStoredSeedChanged(
     slot,
-    () => false,
+    () => null,
     () => {
       events.push('A cleared')
     },
