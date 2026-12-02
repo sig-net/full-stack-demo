@@ -40,6 +40,103 @@ function damaged(
   return { ...snapshots, [part]: JSON.stringify(snapshot) }
 }
 
+/** A UTXO as a test case names it. */
+interface CaseUtxo {
+  readonly owner: string
+  readonly intentHash: string
+  readonly output: number
+}
+
+/** A history entry added after the fixture's one entry, which created its UTXO {@link funded}. */
+interface CaseEntry {
+  readonly status?: 'SUCCESS' | 'FAILURE' | 'PARTIAL_SUCCESS'
+  readonly lifecycle: 'pending' | 'finalized'
+  readonly id: number
+  readonly spent: readonly CaseUtxo[]
+  readonly created: readonly CaseUtxo[]
+}
+
+/** The UTXO the fixture's wallet holds and its one history entry created. */
+function funded(): CaseUtxo {
+  return { owner: ours(), intentHash: '5b'.repeat(32), output: 0 }
+}
+
+function ours(): string {
+  return fixture.identity.addresses.unshielded
+}
+
+function theirs(): string {
+  return fixture.other.identity.addresses.unshielded
+}
+
+/**
+ * The fixture's snapshots with `entries` added to its history and its unshielded snapshot holding
+ * exactly `held`, each built from the fixture's own entry and UTXO.
+ */
+function walletWith(held: readonly CaseUtxo[], entries: readonly CaseEntry[]): WalletSyncSnapshots {
+  const withHistory = damaged(fixture.envelope.snapshots, 'transactionHistory', (history) => {
+    const [first] = jsonArray(history.entries)
+    const base = jsonObject(first)
+    history.entries = [
+      base,
+      ...entries.map((entry) => ({
+        ...base,
+        hash: entry.id.toString(16).padStart(64, '0'),
+        status: entry.status,
+        lifecycle:
+          entry.lifecycle === 'finalized'
+            ? base.lifecycle
+            : { status: 'pending', submittedAt: '2026-11-11T12:00:00.000Z' },
+        unshielded: {
+          id: entry.id,
+          createdUtxos: entry.created.map((utxo) => ({
+            value: '1000000',
+            owner: utxo.owner,
+            tokenType: '00'.repeat(32),
+            intentHash: utxo.intentHash,
+            outputIndex: utxo.output,
+          })),
+          spentUtxos: entry.spent.map((utxo) => ({
+            value: '1000000',
+            owner: utxo.owner,
+            tokenType: '00'.repeat(32),
+            intentHash: utxo.intentHash,
+            outputIndex: utxo.output,
+          })),
+        },
+      })),
+    ]
+  })
+  return damaged(withHistory, 'unshielded', (unshielded) => {
+    const state = jsonObject(unshielded.state)
+    const [first] = jsonArray(state.availableUtxos)
+    const base = jsonObject(first)
+    state.availableUtxos = held.map((utxo) => ({
+      ...base,
+      utxo: {
+        ...jsonObject(base.utxo),
+        owner: utxo.owner,
+        intentHash: utxo.intentHash,
+        outputNo: utxo.output,
+      },
+    }))
+  })
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('not a JSON object')
+  }
+  // A JSON object parsed from text has only string keys.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return value as Record<string, unknown>
+}
+
+function jsonArray(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('not a JSON array')
+  return value
+}
+
 describe('snapshotFacts', () => {
   test("reads the keys, networks and cursors of a wallet's snapshots", () => {
     const { identity } = fixture
@@ -157,6 +254,113 @@ describe('unshieldedInconsistencies', () => {
           snapshot.appliedId = '100'
         }),
       inconsistencies: ['cursor 100 behind finalized transaction 735229'],
+    },
+    {
+      name: 'ignores the UTXOs of a failed transaction',
+      snapshots: () =>
+        walletWith(
+          [funded()],
+          [
+            {
+              status: 'FAILURE',
+              lifecycle: 'finalized',
+              id: 736500,
+              spent: [funded()],
+              created: [{ owner: ours(), intentHash: '6c'.repeat(32), output: 0 }],
+            },
+          ],
+        ),
+      inconsistencies: [],
+    },
+    {
+      name: 'counts a spend only when its transaction succeeded',
+      snapshots: () =>
+        walletWith(
+          [],
+          [
+            {
+              status: 'PARTIAL_SUCCESS',
+              lifecycle: 'finalized',
+              id: 736000,
+              spent: [funded()],
+              created: [{ owner: ours(), intentHash: '6c'.repeat(32), output: 0 }],
+            },
+          ],
+        ),
+      inconsistencies: [],
+    },
+    {
+      name: 'ignores a UTXO created for another address',
+      snapshots: () =>
+        walletWith(
+          [{ owner: ours(), intentHash: '6c'.repeat(32), output: 1 }],
+          [
+            {
+              status: 'SUCCESS',
+              lifecycle: 'finalized',
+              id: 736000,
+              spent: [funded()],
+              created: [
+                { owner: theirs(), intentHash: '6c'.repeat(32), output: 0 },
+                { owner: ours(), intentHash: '6c'.repeat(32), output: 1 },
+              ],
+            },
+          ],
+        ),
+      inconsistencies: [],
+    },
+    {
+      name: 'ignores an entry that is not finalized',
+      snapshots: () =>
+        walletWith(
+          [funded()],
+          [
+            {
+              lifecycle: 'pending',
+              id: 736500,
+              spent: [funded()],
+              created: [{ owner: ours(), intentHash: '6c'.repeat(32), output: 0 }],
+            },
+          ],
+        ),
+      inconsistencies: [],
+    },
+    {
+      name: 'excuses a UTXO a later entry spent',
+      snapshots: () =>
+        walletWith(
+          [{ owner: ours(), intentHash: '6c'.repeat(32), output: 0 }],
+          [
+            {
+              status: 'SUCCESS',
+              lifecycle: 'finalized',
+              id: 736000,
+              spent: [funded()],
+              created: [{ owner: ours(), intentHash: '6c'.repeat(32), output: 0 }],
+            },
+          ],
+        ),
+      inconsistencies: [],
+    },
+    {
+      name: "ignores a spend of another address's UTXO",
+      snapshots: () =>
+        walletWith(
+          [funded(), { owner: ours(), intentHash: '7d'.repeat(32), output: 0 }],
+          [
+            {
+              status: 'SUCCESS',
+              lifecycle: 'finalized',
+              id: 736000,
+              spent: [{ owner: theirs(), intentHash: '4e'.repeat(32), output: 0 }],
+              created: [
+                { owner: ours(), intentHash: '7d'.repeat(32), output: 0 },
+                { owner: theirs(), intentHash: '7d'.repeat(32), output: 1 },
+              ],
+            },
+          ],
+        ),
+      inconsistencies: [],
     },
   ])('$name', ({ snapshots, inconsistencies }) => {
     expect(

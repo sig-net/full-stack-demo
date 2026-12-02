@@ -105,7 +105,7 @@ export function unshieldedInconsistencies(
   unshieldedAddress: string,
 ): string[] {
   const settled = facts.finalizedUnshielded.filter((entry) => !entry.failed)
-  const newest = Math.max(0, ...settled.map((entry) => entry.id))
+  const newest = settled.reduce((max, entry) => Math.max(max, entry.id), 0)
   const spent = new Set(settled.flatMap((entry) => entry.spent))
   const created = new Set(
     settled
