@@ -6,16 +6,25 @@ import {
   type WalletProvider,
 } from '@midnight-ntwrk/midnight-js/types'
 import * as ledger from '@midnightntwrk/ledger-v9'
-import type { FacadeState, ResolvedConfiguration } from '@midnightntwrk/wallet-sdk-facade'
 import { bytesToHex, hexToBytes as sigNetHexToBytes } from '@sig-net/midnight'
 import {
   type FinalizedTx,
   InMemoryTransactionHistoryStorage,
 } from '@midnightntwrk/wallet-sdk-abstractions'
-import { type DefaultDustConfiguration, DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet'
+import { TransactionLifecycleServiceImpl } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle'
+import {
+  type DefaultDustConfiguration,
+  DustWallet,
+  type DustWalletClass,
+} from '@midnightntwrk/wallet-sdk-dust-wallet'
 import type { SyncService } from '@midnightntwrk/wallet-sdk-dust-wallet/v1'
 import {
+  type DefaultConfiguration,
+  type FacadeState,
+  lifecycleTransactionTraits,
   mergeWalletEntries,
+  type ResolvedConfiguration,
+  type WalletEntry,
   WalletEntrySchema,
   WalletFacade,
 } from '@midnightntwrk/wallet-sdk-facade'
@@ -26,16 +35,17 @@ import {
   PolkadotNodeClient,
   type SubmissionEvent,
 } from '@midnightntwrk/wallet-sdk-node-client/effect'
-import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded'
+import { ShieldedWallet, type ShieldedWalletClass } from '@midnightntwrk/wallet-sdk-shielded'
 import {
   createKeystore,
   PublicKey as UnshieldedPublicKey,
   type UnshieldedKeystore,
   UnshieldedWallet,
 } from '@midnightntwrk/wallet-sdk-unshielded-wallet'
-import { Cause, Duration, Effect, Exit } from 'effect'
+import { Cause, Duration, Effect, Exit, type Schema } from 'effect'
 
 import type { MidnightNetworkConfig, MidnightNetworkId } from '@/lib/config/midnight-network-config'
+import type { RestoredWalletState } from '@/lib/midnight/wallet/sync-cache/wallet-sync-facade-state'
 import {
   type WalletSyncProgress,
   walletSyncProgress,
@@ -101,29 +111,31 @@ export function deriveAccountKeys(seed: string, networkId: MidnightNetworkId): A
  * @param keys - Memory-owned account capabilities.
  * @param config - Validated endpoints captured by the wallet generation.
  * @param syncBatchSize - Indexer events the shielded and DUST wallets apply per batch.
+ * @param saved - The history storage the facade keeps, and with `restored` the saved state whose
+ *   history, snapshots and lifecycle records the facade resumes from.
  * @returns The facade whose owner starts synchronisation and closes it on disposal.
  */
 export function initialiseWalletFacade(
   keys: AccountKeys,
   config: MidnightNetworkConfig,
   syncBatchSize: number,
+  saved?: { readonly history: WalletHistoryStorage; readonly restored?: RestoredWalletState },
 ): Promise<WalletFacade> {
+  const restored = saved?.restored
+  const history = restored?.history ?? saved?.history ?? newWalletHistory()
   return WalletFacade.init({
-    configuration: {
-      networkId: config.networkId,
-      indexerClientConnection: {
-        indexerHttpUrl: config.indexerURL,
-        indexerWsUrl: config.indexerWsURL,
-      },
-      provingServerUrl: new URL(config.proofServerURL),
-      // The facade talks to the node over WebSocket, so http(s) becomes ws(s).
-      relayURL: new URL(config.nodeURL.replace(/^http/, 'ws')),
-      costParameters: COST_PARAMETERS,
-      txHistoryStorage: new InMemoryTransactionHistoryStorage(
-        WalletEntrySchema,
-        mergeWalletEntries,
-      ),
-    },
+    configuration: walletFacadeConfiguration(config, history),
+    ...(restored === undefined
+      ? {}
+      : {
+          transactionLifecycleService: (cfg, deps) =>
+            TransactionLifecycleServiceImpl.init({
+              txTraits: lifecycleTransactionTraits(cfg.forks.v9),
+              initialState: restored.lifecycle,
+              configuration: cfg,
+              clock: deps.clock,
+            }),
+        }),
     // Each submission owns one connection, bounded by NODE_CONNECT_TIMEOUT and closed with the
     // wallet, and rejects with the node client's own error, the node's reason in its cause chain.
     submissionService: (cfg) => {
@@ -200,22 +212,72 @@ export function initialiseWalletFacade(
       }
     },
     shielded: (cfg) =>
-      ShieldedWallet({ ...cfg, batchUpdates: { size: syncBatchSize } }).startWithSeed(
-        keys.seeds.shielded,
-      ),
+      restored === undefined
+        ? shieldedWalletClass(cfg, syncBatchSize).startWithSeed(keys.seeds.shielded)
+        : shieldedWalletClass(cfg, syncBatchSize).restore(restored.snapshots.shielded),
     unshielded: (cfg) =>
-      UnshieldedWallet(cfg).startWithPublicKey(
-        UnshieldedPublicKey.fromKeyStore(keys.unshieldedKeystore),
-      ),
+      restored === undefined
+        ? UnshieldedWallet(cfg).startWithPublicKey(
+            UnshieldedPublicKey.fromKeyStore(keys.unshieldedKeystore),
+          )
+        : UnshieldedWallet(cfg).restore(restored.snapshots.unshielded),
     dust: (cfg) =>
-      DustWallet(dustWalletConfiguration(cfg, syncBatchSize)).startWithSeed(
-        keys.seeds.dust,
-        ledger.LedgerParameters.initialParameters().dust,
-      ),
+      restored === undefined
+        ? dustWalletClass(cfg, syncBatchSize).startWithSeed(
+            keys.seeds.dust,
+            ledger.LedgerParameters.initialParameters().dust,
+          )
+        : dustWalletClass(cfg, syncBatchSize).restore(restored.snapshots.dust),
   })
 }
 
 const DISCONNECTED = 'Wallet disconnected.'
+
+/** The transaction history storage a facade keeps, which serialises into the wallet's saved sync state. */
+export type WalletHistoryStorage = InMemoryTransactionHistoryStorage<
+  WalletEntry,
+  Schema.Schema.Encoded<typeof WalletEntrySchema>
+>
+
+/** An empty transaction history storage for one facade. */
+export function newWalletHistory(): WalletHistoryStorage {
+  return new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries)
+}
+
+/** The configuration every demo facade is initialised with, keeping its transaction history in `history`. */
+export function walletFacadeConfiguration(
+  config: MidnightNetworkConfig,
+  history: WalletHistoryStorage,
+): DefaultConfiguration {
+  return {
+    networkId: config.networkId,
+    indexerClientConnection: {
+      indexerHttpUrl: config.indexerURL,
+      indexerWsUrl: config.indexerWsURL,
+    },
+    provingServerUrl: new URL(config.proofServerURL),
+    // The facade talks to the node over WebSocket, so http(s) becomes ws(s).
+    relayURL: new URL(config.nodeURL.replace(/^http/, 'ws')),
+    costParameters: COST_PARAMETERS,
+    txHistoryStorage: history,
+  }
+}
+
+/** The shielded wallet class every demo facade builds, applying `syncBatchSize` indexer events per batch. */
+export function shieldedWalletClass(
+  cfg: ResolvedConfiguration,
+  syncBatchSize: number,
+): ShieldedWalletClass {
+  return ShieldedWallet({ ...cfg, batchUpdates: { size: syncBatchSize } })
+}
+
+/** The DUST wallet class every demo facade builds, from {@link dustWalletConfiguration}. */
+export function dustWalletClass(
+  cfg: ResolvedConfiguration,
+  syncBatchSize: number,
+): DustWalletClass {
+  return DustWallet(dustWalletConfiguration(cfg, syncBatchSize))
+}
 
 /** The DUST wallet starts at the chain's ledger 9 upgrade, so it holds no DUST history from before it. */
 export const SKIP_LEDGER_V8_DUST_HISTORY = true

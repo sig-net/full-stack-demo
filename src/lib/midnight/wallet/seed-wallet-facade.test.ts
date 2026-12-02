@@ -8,7 +8,21 @@ import {
 } from '@midnightntwrk/wallet-sdk-facade'
 import { describe, expect, test } from 'vitest'
 
-import { dustWalletConfiguration, totalDust } from '@/lib/midnight/wallet/seed-wallet-facade'
+import {
+  dustWalletConfiguration,
+  initialiseWalletFacade,
+  SYNC_BATCH_SIZES,
+  totalDust,
+} from '@/lib/midnight/wallet/seed-wallet-facade'
+import {
+  captureWalletSnapshots,
+  restoreWalletState,
+} from '@/lib/midnight/wallet/sync-cache/wallet-sync-facade-state'
+import {
+  buildWalletSyncFixture,
+  WALLET_SYNC_FIXTURE_CONFIG,
+} from '@/lib/midnight/wallet/sync-cache/wallet-sync-fixtures'
+import { snapshotFacts } from '@/lib/midnight/wallet/sync-cache/wallet-sync-snapshot-facts'
 import { mock } from '@/lib/testing/mock'
 
 describe('totalDust', () => {
@@ -52,5 +66,29 @@ describe('dustWalletConfiguration', () => {
       skipLedgerV8DustHistory: true,
       batchUpdates: { size: syncBatchSize },
     })
+  })
+})
+
+describe('initialiseWalletFacade', () => {
+  test('builds a facade from restored state without starting a sync', async () => {
+    const { keys, envelope } = await buildWalletSyncFixture()
+    const restored = await restoreWalletState(
+      envelope,
+      WALLET_SYNC_FIXTURE_CONFIG,
+      SYNC_BATCH_SIZES.server,
+    )
+    if ('rejection' in restored) throw new Error(`refused: ${restored.detail}`)
+    const facade = await initialiseWalletFacade(
+      keys,
+      WALLET_SYNC_FIXTURE_CONFIG,
+      SYNC_BATCH_SIZES.server,
+      { history: restored.history, restored },
+    )
+    try {
+      const captured = await captureWalletSnapshots(facade, restored.history)
+      expect(snapshotFacts(captured)).toEqual(snapshotFacts(envelope.snapshots))
+    } finally {
+      await facade.stop()
+    }
   })
 })
