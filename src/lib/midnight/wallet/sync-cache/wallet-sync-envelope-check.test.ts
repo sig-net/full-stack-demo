@@ -16,6 +16,12 @@ import {
 
 type JsonObject = Record<string, unknown>
 
+/** 400 characters in which no run of 4 repeats. */
+const LONG_VALUE = Array.from(
+  { length: 100 },
+  (_, index) => `v${String(index).padStart(2, '0')}-`,
+).join('')
+
 let fixture: WalletSyncFixture
 
 beforeAll(async () => {
@@ -55,9 +61,82 @@ describe('checkWalletSyncEnvelope', () => {
     })
   })
 
-  test('refuses text that is not JSON', async () => {
-    expect(await checkWalletSyncEnvelope('{', fixture.identity)).toMatchObject({
+  test('text that is not JSON is refused with a fixed detail', async () => {
+    expect(await checkWalletSyncEnvelope(`{${LONG_VALUE}`, fixture.identity)).toEqual({
       rejection: 'unparseable',
+      detail: 'the text is not JSON',
+    })
+  })
+
+  describe('a refusal quotes at most 64 characters of a stored value', () => {
+    test.each<{
+      name: string
+      damage: (envelope: JsonObject) => void
+      rejection: WalletSyncRejection
+      detail: string
+    }>([
+      {
+        name: 'a format version',
+        damage: (envelope) => {
+          envelope.formatVersion = LONG_VALUE
+        },
+        rejection: 'unsupported-format',
+        detail: `format "${LONG_VALUE.slice(0, 63)} (cut), this build reads 1`,
+      },
+      {
+        name: 'an unknown key',
+        damage: (envelope) => {
+          objectAt(envelope, 'addresses')[LONG_VALUE] = LONG_VALUE
+        },
+        rejection: 'unparseable',
+        detail: 'addresses: unrecognized_keys',
+      },
+      {
+        name: "the envelope's network",
+        damage: (envelope) => {
+          envelope.networkId = LONG_VALUE
+        },
+        rejection: 'network-mismatch',
+        detail: `written for ${LONG_VALUE.slice(0, 64)} (cut), opening on preview`,
+      },
+      {
+        name: "a snapshot's network",
+        damage: (envelope) => {
+          damageSnapshot(envelope, 'shielded', (snapshot) => {
+            snapshot.networkId = LONG_VALUE
+          })
+        },
+        rejection: 'network-mismatch',
+        detail: `the shielded snapshot was written for ${LONG_VALUE.slice(0, 64)} (cut), opening on preview`,
+      },
+    ])('$name', async ({ damage, rejection, detail }) => {
+      const envelope = jsonObject(JSON.stringify(fixture.envelope))
+      damage(envelope)
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      envelope.checksum = await walletSyncChecksum(envelope as WalletSyncFields)
+      const refusal = await checkWalletSyncEnvelope(JSON.stringify(envelope), fixture.identity)
+      expect(refusal).toEqual({ rejection, detail })
+      expect(sharesRun(detail, LONG_VALUE, 65)).toBe(false)
+    })
+  })
+
+  test.each<{ name: string; damage: (envelope: JsonObject) => void; detail: string }>([
+    {
+      name: 'names each failing path and the kind of its failure',
+      damage: (envelope) => {
+        envelope.extra = 'x'
+        objectAt(envelope, 'snapshots').transactionLifecycle = ''
+        delete objectAt(envelope, 'addresses').dust
+      },
+      detail:
+        'addresses.dust: invalid_type, snapshots.transactionLifecycle: too_small, the envelope: unrecognized_keys',
+    },
+  ])('$name', async ({ damage, detail }) => {
+    const envelope = jsonObject(JSON.stringify(fixture.envelope))
+    damage(envelope)
+    expect(await checkWalletSyncEnvelope(JSON.stringify(envelope), fixture.identity)).toEqual({
+      rejection: 'unparseable',
+      detail,
     })
   })
 
@@ -302,4 +381,12 @@ function asObject(value: unknown, what: string): JsonObject {
   // A JSON object parsed from text has only string keys.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return value as JsonObject
+}
+
+/** Whether `text` holds a run of `length` characters that `source` holds too. */
+function sharesRun(text: string, source: string, length: number): boolean {
+  for (let start = 0; start + length <= text.length; start += 1) {
+    if (source.includes(text.slice(start, start + length))) return true
+  }
+  return false
 }

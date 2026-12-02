@@ -7,6 +7,7 @@ import {
   SKIP_LEDGER_V8_DUST_HISTORY,
   type WalletFacade,
 } from '@/lib/midnight/wallet/seed-wallet-facade'
+import { storeFailureOf } from '@/lib/midnight/wallet/sync-cache/store-failure'
 import type { WalletSyncChain } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain'
 import { readChainAnchor } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain-indexer'
 import { WALLET_SYNC_FORMAT_VERSION } from '@/lib/midnight/wallet/sync-cache/wallet-sync-envelope'
@@ -206,7 +207,7 @@ async function loadWalletSyncState(
     text = await store.read(key)
   } catch (caught) {
     signal?.throwIfAborted()
-    logger.warn('wallet sync state not read', { networkId, err: caughtError(caught) })
+    logger.warn('wallet sync state not read', { networkId, err: storeFailureOf(caught) })
     return undefined
   }
   signal?.throwIfAborted()
@@ -225,7 +226,7 @@ async function loadWalletSyncState(
   try {
     await store.remove(key)
   } catch (caught) {
-    logger.warn('wallet sync state not removed', { networkId, err: caughtError(caught) })
+    logger.warn('wallet sync state not removed', { networkId, err: storeFailureOf(caught) })
   }
   return undefined
 }
