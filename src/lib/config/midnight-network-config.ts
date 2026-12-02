@@ -2,10 +2,14 @@ import { MidnightNetwork } from '@sig-net/midnight'
 import { z } from 'zod'
 
 /**
- * The networks this application may be configured for. Preview and mainnet are refused until the
- * signet contracts and the vault are deployed there.
+ * The networks this application may be configured for: the local stack and the networks the signet
+ * contracts and the vault are deployed on.
  */
-export const midnightNetworkIdSchema = z.enum([MidnightNetwork.Undeployed, MidnightNetwork.Preprod])
+export const midnightNetworkIdSchema = z.enum([
+  MidnightNetwork.Undeployed,
+  MidnightNetwork.Preview,
+  MidnightNetwork.Preprod,
+])
 
 export type MidnightNetworkId = z.infer<typeof midnightNetworkIdSchema>
 
@@ -21,7 +25,8 @@ const LOCAL_PROOF_SERVER_URL = 'http://127.0.0.1:6300'
 
 /**
  * Default endpoints of each network. The proof server always runs beside the application, and
- * preprod has no default node or indexer, since Blockfrost serves them only to a project token.
+ * preview and preprod have no default node or indexer, since Blockfrost serves them only to a
+ * project token.
  */
 export const MIDNIGHT_NETWORK_DEFAULTS = {
   [MidnightNetwork.Undeployed]: {
@@ -29,6 +34,10 @@ export const MIDNIGHT_NETWORK_DEFAULTS = {
     indexerURL: 'http://127.0.0.1:8088/api/v4/graphql',
     indexerWsURL: 'ws://127.0.0.1:8088/api/v4/graphql/ws',
     nodeURL: 'http://127.0.0.1:9944',
+    proofServerURL: LOCAL_PROOF_SERVER_URL,
+  },
+  [MidnightNetwork.Preview]: {
+    networkId: MidnightNetwork.Preview,
     proofServerURL: LOCAL_PROOF_SERVER_URL,
   },
   [MidnightNetwork.Preprod]: {

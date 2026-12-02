@@ -6,7 +6,8 @@ and shadcn/ui components on Base UI.
 ## Getting started
 
 Every command below runs from a clean machine to a working application against the local stack,
-and the [Preprod](#preprod) variant at the end swaps the local chain for preprod. The local
+and the [Preview and Preprod](#preview-and-preprod) variant at the end swaps the local chain for
+a deployed network. The local
 stack is two halves: the Midnight chain, the Sepolia fork and the Sig Network MPC responder come
 from the [midnight-examples](https://github.com/sig-net/midnight-examples) repository, and this
 repository adds Postgres, Kafka and the explorers.
@@ -130,9 +131,9 @@ the local explorers:
 [Local services](#local-services) describes the three and the commands that stop, reset and
 restart the services.
 
-### Preprod
+### Preview and Preprod
 
-Preprod publishes the signet signer, the signet responder, the MPC root key and the vault through
+Preview and Preprod each publish the signet signer, the signet responder, the MPC root key and the vault through
 the SDK packages, so no midnight-examples setup is needed. The proof server still runs locally,
 since it sees private witness data, and the midnight-examples compose file provides one:
 
@@ -141,9 +142,12 @@ cd midnight-examples
 docker compose up -d proof-server
 ```
 
-Blockfrost serves preprod's node and indexer and answers only requests carrying a project token.
-Create a "Midnight Preprod" project at [blockfrost.io](https://blockfrost.io) and keep its project
-id. Then, in this repository, start from the preprod template instead of the local one:
+The steps below are written for preprod. For preview, read `preview` wherever they say `preprod`,
+in the template's name, the Blockfrost project and the endpoint URLs.
+
+Blockfrost serves the network's node and indexer and answers only requests carrying a project
+token. Create a "Midnight Preprod" project at [blockfrost.io](https://blockfrost.io) and keep its
+project id. Then, in this repository, start from the network's template instead of the local one:
 
 ```bash
 cp .env.preprod.example .env.local
@@ -160,8 +164,9 @@ MIDNIGHT_NODE_URL=https://rpc.midnight-preprod.blockfrost.io?project_id=<token>
 The token is not a server secret here: the three URLs are part of the client configuration, so
 the token reaches the browser, appears in the configuration summary and is carried in the
 Polkadot.js Apps links the Activity table opens. Set `MIDNIGHT_RELAYER_SEED` to a wallet holding
-NIGHT registered for DUST on preprod, funded through the preprod faucet at
-https://midnight-tmnight-preprod.nethermind.dev.
+NIGHT registered for DUST on the network, funded through its faucet
+(https://midnight-tmnight-preprod.nethermind.dev for preprod,
+https://midnight-tmnight-preview.nethermind.dev for preview).
 
 Steps 4 and 5 are the same. Step 6 connects a wallet funded through the faucet, and the
 Activity table's links open on the public explorers.
@@ -243,36 +248,37 @@ only when it needs state, effects or browser APIs, as `src/components/mode-toggl
 
 Configuration is read from environment variables on the server at request time. Nothing is baked
 in at build time, so one build serves every environment. `.env.local.example` (the local stack) and
-`.env.preprod.example` (preprod) list the variables:
+`.env.preview.example` (preview) and `.env.preprod.example` (preprod) list the variables:
 
-| Variable                                         | Secret | Purpose                                                                                                                                                                     |
-| ------------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MIDNIGHT_NETWORK_ID`                            | No     | `undeployed` or `preprod`. Selects the default Midnight endpoints and the published contract values.                                                                        |
-| `MIDNIGHT_INDEXER_URL`                           | No     | The indexer GraphQL endpoint. Required for `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                            |
-| `MIDNIGHT_INDEXER_WS_URL`                        | No     | The indexer subscription endpoint. Required for `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                       |
-| `MIDNIGHT_NODE_URL`                              | No     | The node RPC endpoint. Required for `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                                   |
-| `MIDNIGHT_PROOF_SERVER_URL`                      | No     | Optional override of the proof server, `http://127.0.0.1:6300` by default. The page proves the deposit's calls through it, so it must be reachable from the browser's host. |
-| `MIDNIGHT_SIGNER_CONTRACT_ADDRESS`               | No     | 32-byte hex. Overrides the SDK's published signet signer address, required for `undeployed`.                                                                                |
-| `MIDNIGHT_RESPONDER_CONTRACT_ADDRESS`            | No     | 32-byte hex. Overrides the SDK's published signet responder address, required for `undeployed`.                                                                             |
-| `MIDNIGHT_SIGNET_MPC_ROOT_PUBLIC_KEY`            | No     | secp256k1 key in SEC1 hex or `secp256k1:base58`. Overrides the published MPC root key, required for `undeployed`.                                                           |
-| `MIDNIGHT_ETHEREUM_ERC20_VAULT_CONTRACT_ADDRESS` | No     | 32-byte hex. Overrides the published ERC20 vault address, required for `undeployed`.                                                                                        |
-| `EVM_CHAIN_ID`                                   | No     | Ethereum chain ID. `1`, `11155111` and `31337` have a default RPC.                                                                                                          |
-| `EVM_RPC_URL`                                    | No     | Optional override of the RPC endpoint, required for other chains.                                                                                                           |
-| `EVM_UNISWAP_QUOTER_ADDRESS`                     | No     | Uniswap's QuoterV2, the price source of a swap quote. Sepolia and the local fork have a default, other chains require it.                                                   |
-| `DB_CONNECTION_STRING`                           | Yes    | Postgres connection string. The value in both `.env.*.example` files points at the [local database](#local-services).                                                       |
-| `KAFKA_BROKERS`                                  | No     | Kafka bootstrap brokers as comma-separated `host:port`. Server-only: it is not part of the client configuration.                                                            |
-| `MIDNIGHT_ZK_ASSETS_ROOT`                        | No     | The root the backend's proof provider searches for every contract's prover keys and ZKIR, `zk-assets/` by default (see [Proving keys](#proving-keys)). Server-only.         |
-| `MIDNIGHT_RELAYER_SEED`                          | Yes    | 32-byte hex seed of the backend's own Midnight wallet, which finalises and pays for relayer transactions (see [The relayer wallet](#the-relayer-wallet)). Server-only.      |
-| `RESPOND_OUTPUT_SOURCE`                          | No     | Where the backend obtains the bytes an MPC attestation is verified over: `mpc-cache` (default) or `evm-node` (traces the mined transaction on `EVM_RPC_URL`). Server-only.  |
-| `MPC_OUTPUT_CACHE_URL`                           | No     | Optional override of the network's MPC output cache, which `@sig-net/midnight` publishes for Preprod and the local fakenet serves on port 3040. Server-only.                |
-| `MIDNIGHT_USER_SEED`                             | Yes    | Tests only: the funded Midnight wallet the integration tests play the user with. The application never reads it.                                                            |
-| `LOG_LEVEL`                                      | No     | The least severe server log level written: `debug`, `info` (default), `warn` or `error` (see [Logging](#logging)). Server-only.                                             |
-| `LOG_FORMAT`                                     | No     | `json` (default when `NODE_ENV` is `production`), one Cloud Logging shaped object per line, or `pretty` (default otherwise), coloured text. Server-only.                    |
+| Variable                                         | Secret | Purpose                                                                                                                                                                                             |
+| ------------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MIDNIGHT_NETWORK_ID`                            | No     | `undeployed`, `preview` or `preprod`. Selects the default Midnight endpoints and the published contract values.                                                                                     |
+| `MIDNIGHT_INDEXER_URL`                           | No     | The indexer GraphQL endpoint. Required for `preview` and `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                                      |
+| `MIDNIGHT_INDEXER_WS_URL`                        | No     | The indexer subscription endpoint. Required for `preview` and `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                                 |
+| `MIDNIGHT_NODE_URL`                              | No     | The node RPC endpoint. Required for `preview` and `preprod` (the Blockfrost URL carrying `?project_id=<token>`), an optional override for `undeployed`.                                             |
+| `MIDNIGHT_PROOF_SERVER_URL`                      | No     | Optional override of the proof server, `http://127.0.0.1:6300` by default. The page proves the deposit's calls through it, so it must be reachable from the browser's host.                         |
+| `MIDNIGHT_SIGNER_CONTRACT_ADDRESS`               | No     | 32-byte hex. Overrides the SDK's published signet signer address, required for `undeployed`.                                                                                                        |
+| `MIDNIGHT_RESPONDER_CONTRACT_ADDRESS`            | No     | 32-byte hex. Overrides the SDK's published signet responder address, required for `undeployed`.                                                                                                     |
+| `MIDNIGHT_SIGNET_MPC_ROOT_PUBLIC_KEY`            | No     | secp256k1 key in SEC1 hex or `secp256k1:base58`. Overrides the published MPC root key, required for `undeployed`.                                                                                   |
+| `MIDNIGHT_ETHEREUM_ERC20_VAULT_CONTRACT_ADDRESS` | No     | 32-byte hex. Overrides the published ERC20 vault address, required for `undeployed`.                                                                                                                |
+| `EVM_CHAIN_ID`                                   | No     | Ethereum chain ID. `1`, `11155111` and `31337` have a default RPC.                                                                                                                                  |
+| `EVM_RPC_URL`                                    | No     | Optional override of the RPC endpoint, required for other chains.                                                                                                                                   |
+| `EVM_UNISWAP_QUOTER_ADDRESS`                     | No     | Uniswap's QuoterV2, the price source of a swap quote. Sepolia and the local fork have a default, other chains require it.                                                                           |
+| `DB_CONNECTION_STRING`                           | Yes    | Postgres connection string. The value in every `.env.*.example` file points at the [local database](#local-services).                                                                               |
+| `KAFKA_BROKERS`                                  | No     | Kafka bootstrap brokers as comma-separated `host:port`. Server-only: it is not part of the client configuration.                                                                                    |
+| `MIDNIGHT_ZK_ASSETS_ROOT`                        | No     | The root the backend's proof provider searches for every contract's prover keys and ZKIR, `zk-assets/` by default (see [Proving keys](#proving-keys)). Server-only.                                 |
+| `MIDNIGHT_RELAYER_SEED`                          | Yes    | 32-byte hex seed of the backend's own Midnight wallet, which finalises and pays for relayer transactions (see [The relayer wallet](#the-relayer-wallet)). Server-only.                              |
+| `RESPOND_OUTPUT_SOURCE`                          | No     | Where the backend obtains the bytes an MPC attestation is verified over: `mpc-cache` (default) or `evm-node` (traces the mined transaction on `EVM_RPC_URL`). Server-only.                          |
+| `MPC_OUTPUT_CACHE_URL`                           | No     | Optional override of the network's MPC output cache, which `@sig-net/midnight` publishes for Preview and Preprod and the local fakenet serves on port 3040. Server-only.                            |
+| `MIDNIGHT_USER_SEED`                             | Yes    | Tests only: the funded Midnight wallet the integration tests play the user with. The application never reads it.                                                                                    |
+| `LOG_LEVEL`                                      | No     | The least severe server log level written: `debug`, `info` (default), `warn` or `error` (see [Logging](#logging)). Server-only.                                                                     |
+| `ALLOWED_DEV_ORIGINS`                            | No     | Comma-separated host names, other than `localhost`, the development server accepts hot reload requests from, for a page opened through another name (a tunnel, a Tailscale name). Development only. |
+| `LOG_FORMAT`                                     | No     | `json` (default when `NODE_ENV` is `production`), one Cloud Logging shaped object per line, or `pretty` (default otherwise), coloured text. Server-only.                                            |
 
 Each section of the client configuration is owned by one module under `src/lib/config`
 (`midnight-network-config.ts`, `midnight-signet-config.ts`, `midnight-ethereum-erc20-vault-config.ts`,
 `ethereum-config.ts`): it declares the schema of its variables, holds its defaults and builds its
-section. The Midnight network set is the SDK's `MidnightNetwork` enum narrowed to the two networks
+section. The Midnight network set is the SDK's `MidnightNetwork` enum narrowed to the networks
 the application supports, and contract addresses and public keys are validated and normalised with
 the SDK's own parsers.
 
@@ -359,7 +365,7 @@ application uses, and the block explorer of the local EVM node:
   `--env-file .env.local`. The service needs an explorer image built from a release that reads
   the signer and responder variables, and the `latest` image reads neither.
 
-`DB_CONNECTION_STRING` and `KAFKA_BROKERS` in both `.env.*.example` files point at the first two. Their data
+`DB_CONNECTION_STRING` and `KAFKA_BROKERS` in every `.env.*.example` file point at the first two. Their data
 lives in the `full-stack-demo_postgres-data` and `full-stack-demo_kafka-data` Docker volumes and
 survives a restart of the containers.
 
