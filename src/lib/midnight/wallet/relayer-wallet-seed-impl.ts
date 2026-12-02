@@ -17,6 +17,7 @@ import type {
   OpenWallet,
 } from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
 import type { WalletPublicKeys } from '@/lib/midnight/wallet/wallet'
+import { WalletStart } from '@/lib/midnight/wallet/wallet-start'
 import {
   formatSyncPosition,
   type WalletSyncProgress,
@@ -27,11 +28,7 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
   private readonly keys: AccountKeys
   private readonly open: OpenWallet
   private readonly logger: Logger
-  private starting: Promise<StartedWallet> | undefined
-  /** Aborts the start in `starting` until it completes. */
-  private abortStart: AbortController | undefined
-  /** The last `stop()`, which a later start waits for so the stopped wallet's last write lands first. */
-  private stopping: Promise<void> | undefined
+  private readonly walletStart: WalletStart<StartedWallet>
   /** Set once the first sync completes and kept from then on. */
   private synced: StartedWallet | undefined
   /** The reason the last start failed, cleared by a start that completes. */
@@ -43,10 +40,23 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
     this.keys = deriveAccountKeys(seed, config.networkId)
     this.open = open
     this.logger = logger
+    this.walletStart = new WalletStart({
+      open: (signal) => this.sync(signal),
+      stop: (wallet) => wallet.opened.stop(),
+      stoppedReason: 'The relayer wallet was stopped',
+      onStarted: (wallet) => {
+        this.synced = wallet
+        this.startFailure = undefined
+      },
+      onFailed: (error) => {
+        this.startFailure = messageOf(error)
+        this.progress = undefined
+      },
+    })
   }
 
   async start(): Promise<void> {
-    await this.started()
+    await this.walletStart.started()
   }
 
   publicKeys(): WalletPublicKeys {
@@ -64,8 +74,8 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
     if (this.synced === undefined) {
       const failure = this.startFailure
       const progress = this.progress
-      // The failure is recorded by `started()` and reported by the next call.
-      this.started().catch(() => undefined)
+      // The failure is recorded by the start's `onFailed` and reported by the next call.
+      this.walletStart.started().catch(() => undefined)
       throw new Error(
         failure !== undefined
           ? `The relayer wallet failed to start and is retrying: ${failure}`
@@ -84,68 +94,25 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
 
   /** The start in progress, refused when nothing started the wallet, so a finalise never starts a sync of its own. */
   private requireStarted(): Promise<StartedWallet> {
-    if (this.starting === undefined) {
+    const started = this.walletStart.current()
+    if (started === undefined) {
       throw new Error('The relayer wallet was not started: start the backend first')
     }
-    return this.starting
+    return started
   }
 
   async provider(): Promise<WalletProvider & MidnightProvider> {
-    return (await this.started()).provider
+    return (await this.walletStart.started()).provider
   }
 
   async stop(): Promise<void> {
-    const starting = this.starting
-    if (starting === undefined) return
-    this.abortStart?.abort(new Error('The relayer wallet was stopped'))
-    this.starting = undefined
-    this.abortStart = undefined
     this.synced = undefined
     this.startFailure = undefined
     this.progress = undefined
-    this.stopping = (async () => {
-      let wallet: StartedWallet
-      try {
-        wallet = await starting
-      } catch {
-        // An aborted open has stopped its wallet itself.
-        return
-      }
-      await wallet.opened.stop()
-    })()
-    await this.stopping
-  }
-
-  private started(): Promise<StartedWallet> {
-    if (this.starting !== undefined) return this.starting
-    const abortStart = new AbortController()
-    const starting = this.sync(abortStart.signal).then(
-      (wallet) => {
-        if (this.starting === starting) {
-          this.synced = wallet
-          this.abortStart = undefined
-          this.startFailure = undefined
-        }
-        return wallet
-      },
-      (error: unknown) => {
-        if (this.starting === starting) {
-          this.starting = undefined
-          this.abortStart = undefined
-          this.startFailure = messageOf(error)
-          this.progress = undefined
-        }
-        throw error
-      },
-    )
-    this.starting = starting
-    this.abortStart = abortStart
-    return starting
+    await this.walletStart.stop()
   }
 
   private async sync(signal: AbortSignal): Promise<StartedWallet> {
-    // A failed stop was the stopping caller's to report.
-    if (this.stopping !== undefined) await this.stopping.catch(() => undefined)
     let loggedAt: number | undefined
     const opened = await this.open(
       this.keys,
