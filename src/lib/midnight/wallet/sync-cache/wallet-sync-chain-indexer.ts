@@ -1,6 +1,7 @@
 import { redactUrlQuery } from '@sig-net/midnight'
 import { z } from 'zod'
 
+import { schemaIssuesText } from '@/lib/midnight/wallet/sync-cache/schema-issues'
 import type { ChainTip, WalletSyncChain } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain'
 import type {
   ChainBlock,
@@ -174,7 +175,7 @@ async function indexerBlockQuery<T>(
     .safeParse(json)
   if (!answer.success) {
     throw new Error(
-      `indexer ${indexer} answered the block query in an unexpected shape: ${z.prettifyError(answer.error)}`,
+      `indexer ${indexer} answered the block query in an unexpected shape: ${schemaIssuesText(answer.error, 'the answer')}`,
     )
   }
   const errors = answer.data.errors ?? []

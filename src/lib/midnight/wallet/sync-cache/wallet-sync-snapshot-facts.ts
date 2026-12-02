@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { schemaIssuesText } from '@/lib/midnight/wallet/sync-cache/schema-issues'
 import type {
   WalletSyncRefusal,
   WalletSyncSnapshots,
@@ -146,13 +147,16 @@ function readSnapshot<T>(part: string, text: string, schema: z.ZodType<T>): Snap
   let json: unknown
   try {
     json = JSON.parse(text)
-  } catch (error) {
-    return { read: false, refusal: unreadableFacts(part, String(error)) }
+  } catch {
+    return { read: false, refusal: unreadableFacts(part, 'the text is not JSON') }
   }
   const parsed = schema.safeParse(json)
   return parsed.success
     ? { read: true, facts: parsed.data }
-    : { read: false, refusal: unreadableFacts(part, z.prettifyError(parsed.error)) }
+    : {
+        read: false,
+        refusal: unreadableFacts(part, schemaIssuesText(parsed.error, 'the snapshot')),
+      }
 }
 
 function unreadableFacts(part: string, cause: string): WalletSyncRefusal {

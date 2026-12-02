@@ -1,9 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest'
 
-import type {
-  WalletSyncRefusal,
-  WalletSyncSnapshots,
-} from '@/lib/midnight/wallet/sync-cache/wallet-sync-envelope'
+import type { WalletSyncSnapshots } from '@/lib/midnight/wallet/sync-cache/wallet-sync-envelope'
 import {
   buildWalletSyncFixture,
   type WalletSyncFixture,
@@ -13,6 +10,12 @@ import {
   snapshotFacts,
   unshieldedInconsistencies,
 } from '@/lib/midnight/wallet/sync-cache/wallet-sync-snapshot-facts'
+
+/** 400 characters in which no run of 4 repeats. */
+const LONG_VALUE = Array.from(
+  { length: 100 },
+  (_, index) => `s${String(index).padStart(2, '0')}-`,
+).join('')
 
 let fixture: WalletSyncFixture
 
@@ -190,7 +193,8 @@ describe('snapshotFacts', () => {
     {
       name: 'a snapshot that is not JSON is refused as unparseable',
       snapshots: () => ({ ...fixture.envelope.snapshots, dust: '{' }),
-      detail: 'the dust snapshot does not record its own identity, network and cursor: ',
+      detail:
+        'the dust snapshot does not record its own identity, network and cursor: the text is not JSON',
     },
     {
       name: 'a shielded snapshot without its cursor is refused as unparseable',
@@ -198,7 +202,8 @@ describe('snapshotFacts', () => {
         damaged(fixture.envelope.snapshots, 'shielded', (snapshot) => {
           delete snapshot.offset
         }),
-      detail: 'the shielded snapshot does not record its own identity, network and cursor: ',
+      detail:
+        'the shielded snapshot does not record its own identity, network and cursor: offset: invalid_type',
     },
     {
       name: 'a history whose entries are not a list is refused as unparseable',
@@ -207,15 +212,75 @@ describe('snapshotFacts', () => {
           snapshot.entries = 'none'
         }),
       detail:
-        'the transaction history snapshot does not record its own identity, network and cursor: ',
+        'the transaction history snapshot does not record its own identity, network and cursor: entries: invalid_type',
     },
   ])('$name', ({ snapshots, detail }) => {
-    const refusal = snapshotFacts(snapshots())
-    expect(refusal).toMatchObject<Partial<WalletSyncRefusal>>({ rejection: 'unparseable' })
-    expect('detail' in refusal && refusal.detail.startsWith(detail)).toBe(true)
-    expect('detail' in refusal && refusal.detail.length).toBeGreaterThan(detail.length)
+    expect(snapshotFacts(snapshots())).toEqual({ rejection: 'unparseable', detail })
+  })
+
+  test('a snapshot that is not JSON is refused with a fixed cause', () => {
+    const detail = refusalDetail({ ...fixture.envelope.snapshots, shielded: LONG_VALUE })
+    expect(detail).toBe(
+      'the shielded snapshot does not record its own identity, network and cursor: the text is not JSON',
+    )
+  })
+
+  describe('a refused snapshot quotes nothing it holds', () => {
+    test.each<{
+      name: string
+      part: keyof WalletSyncSnapshots
+      damage: (snapshot: Record<string, unknown>) => void
+    }>([
+      {
+        name: 'the shielded snapshot',
+        part: 'shielded',
+        damage: (snapshot) => {
+          snapshot.offset = LONG_VALUE
+        },
+      },
+      {
+        name: 'the unshielded snapshot',
+        part: 'unshielded',
+        damage: (snapshot) => {
+          snapshot.appliedId = LONG_VALUE
+        },
+      },
+      {
+        name: 'the dust snapshot',
+        part: 'dust',
+        damage: (snapshot) => {
+          snapshot.offset = LONG_VALUE
+        },
+      },
+      {
+        name: 'the transaction history snapshot',
+        part: 'transactionHistory',
+        damage: (snapshot) => {
+          snapshot.entries = LONG_VALUE
+        },
+      },
+    ])('$name', ({ part, damage }) => {
+      const detail = refusalDetail(damaged(fixture.envelope.snapshots, part, damage))
+      expect(sharesRun(detail, LONG_VALUE, 65)).toBe(false)
+    })
   })
 })
+
+/** The detail of the refusal `snapshotFacts` returns for `snapshots`. */
+function refusalDetail(snapshots: WalletSyncSnapshots): string {
+  const refusal = snapshotFacts(snapshots)
+  if (!('rejection' in refusal)) throw new Error('the snapshots were read')
+  expect(refusal.rejection).toBe('unparseable')
+  return refusal.detail
+}
+
+/** Whether `text` holds a run of `length` characters that `source` holds too. */
+function sharesRun(text: string, source: string, length: number): boolean {
+  for (let start = 0; start + length <= text.length; start += 1) {
+    if (source.includes(text.slice(start, start + length))) return true
+  }
+  return false
+}
 
 describe('unshieldedInconsistencies', () => {
   test.each<{
