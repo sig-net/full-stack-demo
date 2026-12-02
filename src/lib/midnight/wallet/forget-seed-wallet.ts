@@ -30,18 +30,20 @@ export async function forgetSeedWallet(
 }
 
 /**
- * Calls `onCleared` on each notification of the seed's slot that finds it empty while this page
- * is connected, which is how a page learns that another tab forgot the seed.
+ * Calls `onChanged` on each notification of the seed's slot that finds it holding anything other
+ * than the seed this page installed, which is how a page learns that another tab cleared or
+ * replaced the seed.
  *
- * @param connected - Whether this page holds a wallet or is connecting one.
+ * @param installed - The seed this page holds a wallet for or is connecting, null when none.
  * @returns The function that ends the watch.
  */
-export function watchStoredSeedCleared(
+export function watchStoredSeedChanged(
   seed: Pick<LocalStorageSlot, 'read' | 'subscribe'>,
-  connected: () => boolean,
-  onCleared: () => void,
+  installed: () => string | null,
+  onChanged: () => void,
 ): () => void {
   return seed.subscribe(() => {
-    if (seed.read() === null && connected()) onCleared()
+    const own = installed()
+    if (own !== null && seed.read() !== own) onChanged()
   })
 }
