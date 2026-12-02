@@ -189,7 +189,13 @@ describe('RelayerWalletSeedImpl sync logging', () => {
 describe('RelayerWalletSeedImpl.stop', () => {
   test.each<{
     name: string
-    run: (wallet: RelayerWalletSeedImpl) => Promise<void>
+    run: (
+      wallet: RelayerWalletSeedImpl,
+      opened: OpenedWallets,
+      releaseStops: () => void,
+    ) => Promise<void>
+    /** Whether every stop stays pending until the case releases it. */
+    holdStops?: boolean
     /** The opens the wallet asks for, in order. */
     opens: ((signal: AbortSignal) => Promise<OpenedCachedWallet>)[]
     expected: { opens: number; stops: number; aborted: boolean[] }
@@ -243,8 +249,28 @@ describe('RelayerWalletSeedImpl.stop', () => {
       },
       expected: { opens: 2, stops: 1, aborted: [false, false] },
     },
-  ])('$name', async ({ opens, run, expected }) => {
+    {
+      name: "a start after a stop waits for the stopped wallet's last write",
+      opens: [() => Promise.resolve(syncedWallet()), () => Promise.resolve(syncedWallet())],
+      holdStops: true,
+      run: async (wallet, opened, releaseStops) => {
+        await wallet.start()
+        const stopping = wallet.stop()
+        const restarted = wallet.start()
+        await settle()
+        expect(opened.signals).toHaveLength(1)
+        releaseStops()
+        await stopping
+        await restarted
+      },
+      expected: { opens: 2, stops: 1, aborted: [false, false] },
+    },
+  ])('$name', async ({ opens, holdStops = false, run, expected }) => {
     const opened: OpenedWallets = { stops: 0, signals: [] }
+    let releaseStops = (): void => undefined
+    const stopsReleased = new Promise<void>((resolve) => {
+      releaseStops = resolve
+    })
     const open: OpenWallet = (_keys, _onProgress, signal) => {
       const next = opens[opened.signals.length]
       opened.signals.push(signal)
@@ -253,6 +279,7 @@ describe('RelayerWalletSeedImpl.stop', () => {
         facade: wallet.facade,
         stop: async () => {
           opened.stops += 1
+          if (holdStops) await stopsReleased
           await wallet.stop()
         },
       }))
@@ -263,7 +290,7 @@ describe('RelayerWalletSeedImpl.stop', () => {
       open,
       new RecordingLogger(),
     )
-    await run(wallet)
+    await run(wallet, opened, releaseStops)
     expect(opened.signals).toHaveLength(expected.opens)
     expect(opened.stops).toBe(expected.stops)
     expect(opened.signals.map((signal) => signal.aborted)).toEqual(expected.aborted)
