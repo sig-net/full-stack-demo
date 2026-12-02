@@ -14,8 +14,9 @@ import {
 } from 'react'
 
 import { useConfig } from '@/components/contexts/ConfigContext'
+import type { Logger } from '@/lib/logging/logger'
 import { ConsoleLogger } from '@/lib/logging/logger-console'
-import { isSeedWallet } from '@/lib/midnight/wallet/is-seed-wallet'
+import { forgetSeedWallet, watchStoredSeedCleared } from '@/lib/midnight/wallet/forget-seed-wallet'
 import { seedStorage } from '@/lib/midnight/wallet/seed-storage'
 import { IndexedDbWalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store-indexeddb'
 import type { Wallet, WalletAddresses } from '@/lib/midnight/wallet/wallet'
@@ -70,18 +71,14 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
   const disconnect = (): void => {
     generation.current += 1
     setPublishedGeneration(generation.current)
-    seedStorage.clear()
+    const forgotten = active.current
+    active.current = null
     installedSeed.current = null
     inFlight.current = null
-    const forgotten = active.current
-    if (forgotten !== null) {
-      // The page forgets the seed, so a seed wallet's saved sync state goes with it.
-      const ended = isSeedWallet(forgotten)
-        ? forgotten.disconnectAndForget()
-        : forgotten.disconnect()
-      void ended.catch(() => undefined)
-    }
-    active.current = null
+    // The references are cleared first, so the stored seed's watcher finds the page not connected.
+    seedStorage.clear()
+    const { store, logger } = seedWalletSyncCache()
+    void forgetSeedWallet(forgotten, store, logger)
     setWallet(null)
     setAddresses(null)
     setConnecting(false)
@@ -137,24 +134,20 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
         import('@/lib/midnight/wallet/sync-cache/wallet-sync-chain-indexer'),
       ])
       if (attempt !== generation.current) throw new Error('Wallet connection superseded.')
-      const store = new IndexedDbWalletSyncStore(indexedDB)
-      const logger = new ConsoleLogger(console).child({ component: 'SeedWallet' })
+      const { store, logger } = seedWalletSyncCache()
       const chain = indexerWalletSyncChain(midnightNetwork.indexerURL)
-      const candidate = new SeedWallet(midnightNetwork, seed, {
-        open: (keys, onProgress, signal) =>
-          openCachedWallet({
-            keys,
-            config: midnightNetwork,
-            syncBatchSize: SYNC_BATCH_SIZES.browser,
-            store,
-            chain,
-            logger,
-            onProgress,
-            signal,
-          }),
-        store,
-        logger,
-      })
+      const candidate = new SeedWallet(midnightNetwork, seed, (keys, onProgress, signal) =>
+        openCachedWallet({
+          keys,
+          config: midnightNetwork,
+          syncBatchSize: SYNC_BATCH_SIZES.browser,
+          store,
+          chain,
+          logger,
+          onProgress,
+          signal,
+        }),
+      )
       active.current = candidate
       await candidate.initialise(
         (progress) => {
@@ -171,13 +164,13 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
       .catch((failure: unknown) => {
         if (attempt === generation.current) {
           const failed = active.current
-          if (failed !== null) {
-            const ended = isSeedWallet(failed) ? failed.disconnectAndForget() : failed.disconnect()
-            void ended.catch(() => undefined)
-          }
           active.current = null
           installedSeed.current = null
+          inFlight.current = null
+          // The references are cleared first, so the stored seed's watcher finds the page not connected.
           seedStorage.clear()
+          const { store, logger } = seedWalletSyncCache()
+          void forgetSeedWallet(failed, store, logger)
           setWallet(null)
           setAddresses(null)
           setSyncProgress(null)
@@ -215,6 +208,22 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     }
   }, [])
 
+  const onStoredSeedCleared = useEffectEvent(() => {
+    disconnect()
+  })
+
+  useEffect(
+    () =>
+      watchStoredSeedCleared(
+        seedStorage,
+        () => active.current !== null || inFlight.current !== null,
+        () => {
+          onStoredSeedCleared()
+        },
+      ),
+    [],
+  )
+
   return (
     <MidnightWalletContext
       value={{
@@ -240,4 +249,12 @@ export function useMidnightWallet(): MidnightWalletContextValue {
     throw new Error('useMidnightWallet must be used inside MidnightWalletProvider')
   }
   return context
+}
+
+/** Built at each use, since `indexedDB` exists in the browser only. */
+function seedWalletSyncCache(): { store: IndexedDbWalletSyncStore; logger: Logger } {
+  return {
+    store: new IndexedDbWalletSyncStore(indexedDB),
+    logger: new ConsoleLogger(console).child({ component: 'SeedWallet' }),
+  }
 }
