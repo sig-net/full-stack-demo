@@ -81,6 +81,7 @@
     "babel-plugin-react-compiler": "^1.0.0",
     "drizzle-kit": "^0.31.11",
     "eslint-plugin-better-tailwindcss": "^4.7.0",
+    "fake-indexeddb": "^6.2.8",
     "oxfmt": "^0.68.0",
     "oxlint": "^1.83.0",
     "oxlint-tsgolint": "^7.0.2002",
