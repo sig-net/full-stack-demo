@@ -1,9 +1,11 @@
 // Every damage a stored sync state can take, measured against the full validation: as written (so
 // the checksum mismatches) and with the checksum recomputed to match (only the semantic checks and
 // the SDK's restore stand).
+import { MidnightNetwork } from '@sig-net/midnight'
 import { beforeAll, describe, expect, test } from 'vitest'
 
 import { SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
+import type { WalletSyncChain } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain'
 import {
   WALLET_SYNC_FORMAT_VERSION,
   walletSyncChecksum,
@@ -249,6 +251,62 @@ describe('a damaged state with its checksum recomputed', () => {
       WALLET_SYNC_FIXTURE_CHAIN,
     )
     expect('rejection' in result).toBe(!CHECKSUM_ONLY.has(row.name))
+  })
+})
+
+const UNREADABLE_CHAIN_ERROR = new Error('the indexer cannot be reached')
+
+describe('the chain check is part of the validation', () => {
+  test.each<{
+    name: string
+    chain: WalletSyncChain
+    expectation: (validation: Promise<unknown>) => Promise<unknown>
+  }>([
+    {
+      name: 'a state anchored on another chain is refused as chain-mismatch',
+      chain: {
+        ...WALLET_SYNC_FIXTURE_CHAIN,
+        readBlock: (height) =>
+          height === 100
+            ? Promise.resolve({ height, hash: 'cc' })
+            : WALLET_SYNC_FIXTURE_CHAIN.readBlock(height),
+      },
+      expectation: (validation) =>
+        expect(validation).resolves.toMatchObject({ rejection: 'chain-mismatch' }),
+    },
+    {
+      name: 'a deployed indexer behind the seen block fails the validation',
+      chain: {
+        ...WALLET_SYNC_FIXTURE_CHAIN,
+        readTip: () =>
+          Promise.resolve({
+            block: { height: 90, hash: 'behind' },
+            lastTransactionId: 800000n,
+            lastLedgerEventId: 1900000n,
+          }),
+      },
+      expectation: (validation) =>
+        expect(validation).rejects.toThrow('the indexer is still catching up'),
+    },
+    {
+      name: 'a chain that cannot be read fails the validation',
+      chain: {
+        ...WALLET_SYNC_FIXTURE_CHAIN,
+        readTip: () => Promise.reject(UNREADABLE_CHAIN_ERROR),
+      },
+      expectation: (validation) => expect(validation).rejects.toBe(UNREADABLE_CHAIN_ERROR),
+    },
+  ])('$name', async ({ chain, expectation }) => {
+    expect(WALLET_SYNC_FIXTURE_CONFIG.networkId).toBe(MidnightNetwork.Preview)
+    await expectation(
+      validateWalletSyncState(
+        JSON.stringify(fixture.envelope),
+        fixture.keys,
+        WALLET_SYNC_FIXTURE_CONFIG,
+        SYNC_BATCH_SIZES.server,
+        chain,
+      ),
+    )
   })
 })
 
