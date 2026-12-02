@@ -152,14 +152,14 @@ describe('checkWalletSyncEnvelope', () => {
       reseal: true,
       rejection: 'dust-history-setting-mismatch',
     },
-    {
-      name: "refuses another seed's envelope address",
-      damage: (envelope) => {
-        objectAt(envelope, 'addresses').shielded = 'mn_shield-addr_preview1other'
+    ...(['unshielded', 'shielded', 'dust'] as const).map((address) => ({
+      name: `refuses another seed's ${address} envelope address`,
+      damage: (envelope: JsonObject): void => {
+        objectAt(envelope, 'addresses')[address] = fixture.other.identity.addresses[address]
       },
       reseal: true,
-      rejection: 'identity-mismatch',
-    },
+      rejection: 'identity-mismatch' as const,
+    })),
     {
       name: "refuses another seed's shielded coin key",
       damage: (envelope) => {
