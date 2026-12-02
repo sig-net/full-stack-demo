@@ -5278,6 +5278,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"fake-indexeddb@npm:^6.2.8":
+  version: 6.2.8
+  resolution: "fake-indexeddb@npm:6.2.8"
+  checksum: 10c0/69a85018a3a714e81ae88d9294ab54ed73f83a23dd28b926d41dabf892a939dd029207e8f2dca1238ed5ebde75f1971a7a8ab14f773d5fad396923e117b6e8fe
+  languageName: node
+  linkType: hard
+
 "fast-check@npm:^3.23.1":
   version: 3.23.2
   resolution: "fast-check@npm:3.23.2"
@@ -5517,6 +5524,7 @@ __metadata:
     effect: "npm:3.22.4"
     eslint-plugin-better-tailwindcss: "npm:^4.7.0"
     ethers: "npm:^6.17.0"
+    fake-indexeddb: "npm:^6.2.8"
     lucide-react: "npm:^1.47.0"
     next: "npm:16.3.5"
     next-themes: "npm:^0.4.6"
