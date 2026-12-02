@@ -3,7 +3,6 @@ import { DustAddress, MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-
 import { bytesToHex } from '@sig-net/midnight'
 
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
-import { caughtError, type Logger } from '@/lib/logging/logger'
 import { registerNightForDust } from '@/lib/midnight/wallet/register-night-for-dust'
 import { signDataPayloadOf, signedMessageOf } from '@/lib/midnight/signed-message'
 import { shieldedAddressOf } from '@/lib/midnight/wallet/shielded-address'
@@ -19,10 +18,6 @@ import type {
   OpenedCachedWallet,
   OpenWallet,
 } from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
-import type {
-  WalletSyncKey,
-  WalletSyncStore,
-} from '@/lib/midnight/wallet/sync-cache/wallet-sync-store'
 import type { Wallet, WalletAddresses, WalletPublicKeys } from '@/lib/midnight/wallet/wallet'
 import {
   type WalletSyncProgress,
@@ -59,24 +54,22 @@ export class SeedWallet implements Wallet {
   private keys?: AccountKeys
   /** The registration in flight, so a second click joins it. */
   private registration?: Promise<bigint>
-  /** Kept past disconnect, so `disconnectAndForget` knows which saved state to remove. */
-  private syncKey?: WalletSyncKey
   private readonly configuration: MidnightNetworkConfig
   /** Cleared after derivation or disconnect. */
   private seed: string
-  private readonly cache: SeedWalletCache
+  private readonly open: OpenWallet
 
   /**
    * Captures startup inputs until explicit initialisation consumes the seed.
    *
    * @param configuration - Validated wallet endpoints and network.
    * @param seed - Transient hex seed.
-   * @param cache - Opens the wallet from its saved sync state, and holds that state.
+   * @param open - Opens the wallet from its saved sync state and keeps that state current.
    */
-  constructor(configuration: MidnightNetworkConfig, seed: string, cache: SeedWalletCache) {
+  constructor(configuration: MidnightNetworkConfig, seed: string, open: OpenWallet) {
     this.configuration = configuration
     this.seed = seed
-    this.cache = cache
+    this.open = open
   }
 
   /**
@@ -125,14 +118,10 @@ export class SeedWallet implements Wallet {
           new DustAddress(keys.dustSecretKey.publicKey),
         ).toString(),
       })
-      this.syncKey = {
-        networkId: this.configuration.networkId,
-        unshieldedAddress: this.walletAddresses.unshieldedAddress,
-      }
       this.seed = ''
       this.assertActive()
       onAddresses(this.walletAddresses)
-      const opened = await this.cache.open(
+      const opened = await this.open(
         keys,
         (progress) => {
           if (!this.stopped) onProgress(progress)
@@ -197,26 +186,6 @@ export class SeedWallet implements Wallet {
     this.walletAddresses = undefined
     // A start already in flight can open connections after stop, so teardown awaits it.
     return (this.work ?? Promise.resolve()).catch(() => undefined).then(() => this.stopFacade())
-  }
-
-  /**
-   * Runs the teardown of `disconnect`, then removes the wallet's saved sync state, for when the
-   * page forgets the seed.
-   *
-   * A remove that fails is logged, and the returned promise still resolves.
-   */
-  async disconnectAndForget(): Promise<void> {
-    await this.disconnect()
-    const key = this.syncKey
-    if (key === undefined) return
-    try {
-      await this.cache.store.remove(key)
-    } catch (caught) {
-      this.cache.logger.warn('wallet sync state not removed', {
-        networkId: key.networkId,
-        err: caughtError(caught),
-      })
-    }
   }
 
   private requireProvider(): SeedWalletProvider {
@@ -337,12 +306,4 @@ export class SeedWallet implements Wallet {
       resolve(read(this.state()))
     })
   }
-}
-
-/** Where a {@link SeedWallet} opens from and keeps its saved sync state. */
-export interface SeedWalletCache {
-  readonly open: OpenWallet
-  /** The store `open` reads and writes, from which a forgotten wallet's state is removed. */
-  readonly store: WalletSyncStore
-  readonly logger: Logger
 }

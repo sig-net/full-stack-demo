@@ -56,6 +56,21 @@ describe('IndexedDbWalletSyncStore', () => {
       expected: [undefined, undefined, 'other'],
     },
     {
+      name: 'removeAll leaves nothing under any key',
+      act: async (_factory, store) => {
+        await store.write(KEY, 'on preview')
+        await store.write(SAME_ADDRESS_ELSEWHERE, 'on preprod')
+        await store.write(OTHER_ADDRESS, 'other')
+        await store.removeAll()
+      },
+      expected: [undefined, undefined, undefined],
+    },
+    {
+      name: 'removeAll of an empty store resolves',
+      act: (_factory, store) => store.removeAll(),
+      expected: [undefined, undefined, undefined],
+    },
+    {
       name: 'keeps two networks apart under one address',
       act: async (_factory, store) => {
         await store.write(KEY, 'on preview')
