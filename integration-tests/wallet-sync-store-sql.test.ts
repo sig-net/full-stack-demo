@@ -27,6 +27,7 @@ describe('WalletSyncStoreSQLImpl over Postgres', () => {
     await backend.db.pool.query('delete from midnight_wallet_sync_states_v1 where name like $1', [
       `midnight-networks/%/wallet-sync-states/${ADDRESS_PREFIX}%`,
     ])
+    await backend.stop()
     await backend.db.pool.end()
   })
 
