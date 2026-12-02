@@ -1,8 +1,14 @@
 import * as ledger from '@midnightntwrk/ledger-v9'
 import { InMemoryTransactionHistoryStorage } from '@midnightntwrk/wallet-sdk-abstractions'
+import {
+  Lifecycle,
+  TransactionTraits,
+} from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle'
 import { type DefaultDustConfiguration, DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet'
 import type { SyncService } from '@midnightntwrk/wallet-sdk-dust-wallet/v1'
 import {
+  lifecycleTransactionTraits,
+  type LifecycleTx,
   mergeWalletEntries,
   WalletEntrySchema,
   WalletFacade,
@@ -13,6 +19,7 @@ import {
   UnshieldedWallet,
 } from '@midnightntwrk/wallet-sdk-unshielded-wallet'
 import { MidnightNetwork } from '@sig-net/midnight'
+import { DateTime, Option } from 'effect'
 
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
 import { type AccountKeys, deriveAccountKeys } from '@/lib/midnight/wallet/seed-wallet-facade'
@@ -28,7 +35,8 @@ import { walletSyncIdentityOf } from '@/lib/midnight/wallet/sync-cache/wallet-sy
 
 /**
  * A valid saved state for {@link WALLET_SYNC_FIXTURE_SEED}, the same state saved with a NIGHT
- * transaction in flight, an earlier save of the same wallet, and a second seed's wallet.
+ * transaction in flight, the same state saved with a balanced transaction's lifecycle record, an
+ * earlier save of the same wallet, and a second seed's wallet.
  */
 export interface WalletSyncFixture {
   readonly keys: AccountKeys
@@ -38,6 +46,8 @@ export interface WalletSyncFixture {
   readonly envelope: WalletSyncEnvelope
   /** The same envelope with its one NIGHT UTXO booked by a transaction in flight, as the SDK writes it. */
   readonly inFlight: WalletSyncEnvelope
+  /** The same envelope with one balanced transaction in its lifecycle records, as the SDK writes it. */
+  readonly withLifecycleRecord: WalletSyncEnvelope
   /** The snapshots of an earlier save of the same wallet. */
   readonly earlier: WalletSyncSnapshots
   /** {@link WALLET_SYNC_OTHER_SEED}'s wallet, with the cursors, UTXO and history entry of {@link envelope}. */
@@ -119,6 +129,11 @@ export async function buildWalletSyncFixture(): Promise<WalletSyncFixture> {
     snapshots: { ...fields.snapshots, unshielded: unshieldedInFlight },
   })
 
+  const withLifecycleRecord = await sealWalletSyncEnvelope({
+    ...fields,
+    snapshots: { ...fields.snapshots, transactionLifecycle: balancedLifecycleRecords() },
+  })
+
   const earlier: WalletSyncSnapshots = {
     shielded: withField(fresh.shielded, 'offset', '1800000'),
     unshielded: unshieldedWith(fresh.unshielded, '700000', []),
@@ -132,6 +147,7 @@ export async function buildWalletSyncFixture(): Promise<WalletSyncFixture> {
     identity,
     envelope,
     inFlight,
+    withLifecycleRecord,
     earlier,
     other: {
       keys: otherKeys,
@@ -187,6 +203,36 @@ async function freshSnapshots(keys: AccountKeys): Promise<FreshSnapshots> {
   }
   await Promise.all([shielded.stop(), unshielded.stop(), dust.stop()])
   return snapshots
+}
+
+/** The lifecycle records of a wallet that balanced one empty transaction, serialised by the SDK. */
+function balancedLifecycleRecords(): string {
+  const ttl = new Date('2026-11-11T13:00:00.000Z')
+  const traits = lifecycleTransactionTraits(resolvedConfiguration.forks.v9)
+  const tx: LifecycleTx = {
+    protocolVersion: resolvedConfiguration.forks.v9,
+    transaction: ledger.Transaction.fromParts(
+      WALLET_SYNC_FIXTURE_CONFIG.networkId,
+      undefined,
+      undefined,
+      ledger.Intent.new(ttl),
+    ).eraseProofs(),
+    form: 'Erased',
+  }
+  const trait = Option.getOrThrow(TransactionTraits.traitForTx(traits, tx))
+  const lifecycle = Lifecycle.balanced(
+    Lifecycle.empty<LifecycleTx>(),
+    {
+      tx,
+      identifiers: trait.ids(tx),
+      intentHashes: trait.intentHashes(tx),
+      inputs: trait.inputs(tx),
+      ttl,
+      protocolVersion: tx.protocolVersion,
+    },
+    DateTime.unsafeMake('2026-11-11T12:00:00.000Z'),
+  )
+  return Lifecycle.serialize(lifecycle, traits)
 }
 
 /** The snapshots of a synced wallet holding one NIGHT UTXO, which its one history entry created. */

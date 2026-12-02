@@ -152,7 +152,10 @@ describe('an error names the indexer without its query', () => {
   const CASES: readonly { readonly name: string; readonly request: typeof fetch }[] = [
     {
       name: 'answered with HTTP 500',
-      request: () => Promise.resolve(new Response('down', { status: 500 })),
+      request: () =>
+        Promise.resolve(
+          Response.json({ data: { block: { height: 1, hash: 'b1' } } }, { status: 500 }),
+        ),
     },
     {
       name: 'answered with a GraphQL error',

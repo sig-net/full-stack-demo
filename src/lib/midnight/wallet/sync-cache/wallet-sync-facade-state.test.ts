@@ -1,4 +1,5 @@
 import { Lifecycle } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle'
+import { Either } from 'effect'
 import { beforeAll, describe, expect, test } from 'vitest'
 
 import { initialiseWalletFacade, SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
@@ -11,6 +12,7 @@ import {
   captureWalletSnapshots,
   type RestoredWalletState,
   restoreWalletState,
+  SDK_WALLET_CLASSES,
 } from '@/lib/midnight/wallet/sync-cache/wallet-sync-facade-state'
 import {
   buildWalletSyncFixture,
@@ -55,6 +57,43 @@ describe('restoreWalletState', () => {
     expect(state.savedAt).toBe(envelope.savedAt)
     expect(await state.history.serialize()).toBe(envelope.snapshots.transactionHistory)
     expect(state.lifecycle).toEqual(Lifecycle.empty())
+  })
+
+  test('stops the trial sub-wallets it restored', async () => {
+    const stopped: string[] = []
+    const observed =
+      <Args extends unknown[], Wallet extends { stop: () => Promise<void> }, Failure>(
+        part: string,
+        build: (...args: Args) => {
+          tryRestore: (snapshot: string) => Either.Either<Wallet, Failure>
+        },
+      ) =>
+      (...args: Args): { tryRestore: (snapshot: string) => Either.Either<Wallet, Failure> } => {
+        const walletClass = build(...args)
+        return {
+          tryRestore: (snapshot) =>
+            Either.map(walletClass.tryRestore(snapshot), (wallet) => {
+              const stop = wallet.stop.bind(wallet)
+              wallet.stop = () => {
+                stopped.push(part)
+                return stop()
+              }
+              return wallet
+            }),
+        }
+      }
+    const state = await restoreWalletState(
+      fixture.envelope,
+      WALLET_SYNC_FIXTURE_CONFIG,
+      SYNC_BATCH_SIZES.server,
+      {
+        shielded: observed('shielded', SDK_WALLET_CLASSES.shielded),
+        unshielded: observed('unshielded', SDK_WALLET_CLASSES.unshielded),
+        dust: observed('dust', SDK_WALLET_CLASSES.dust),
+      },
+    )
+    expect(state).not.toHaveProperty('rejection')
+    expect(stopped.toSorted()).toEqual(['dust', 'shielded', 'unshielded'])
   })
 
   test.each<{
@@ -108,7 +147,7 @@ describe('captureWalletSnapshots', () => {
       fixture.keys,
       WALLET_SYNC_FIXTURE_CONFIG,
       SYNC_BATCH_SIZES.server,
-      { history: state.history, restored: state },
+      { restored: state },
     )
     try {
       const captured = await captureWalletSnapshots(facade, state.history)
