@@ -14,7 +14,10 @@ import {
 } from 'react'
 
 import { useConfig } from '@/components/contexts/ConfigContext'
+import { ConsoleLogger } from '@/lib/logging/logger-console'
+import { isSeedWallet } from '@/lib/midnight/wallet/is-seed-wallet'
 import { seedStorage } from '@/lib/midnight/wallet/seed-storage'
+import { IndexedDbWalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store-indexeddb'
 import type { Wallet, WalletAddresses } from '@/lib/midnight/wallet/wallet'
 import type { WalletSyncProgress } from '@/lib/midnight/wallet/wallet-sync-progress'
 
@@ -70,7 +73,14 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     seedStorage.clear()
     installedSeed.current = null
     inFlight.current = null
-    void active.current?.disconnect().catch(() => undefined)
+    const forgotten = active.current
+    if (forgotten !== null) {
+      // The page forgets the seed, so a seed wallet's saved sync state goes with it.
+      const ended = isSeedWallet(forgotten)
+        ? forgotten.disconnectAndForget()
+        : forgotten.disconnect()
+      void ended.catch(() => undefined)
+    }
     active.current = null
     setWallet(null)
     setAddresses(null)
@@ -115,9 +125,36 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     setSyncProgress(null)
     const promise = (async () => {
       // The wallet SDK loads on first connection, so visitors who never connect never download it.
-      const { SeedWallet } = await import('@/lib/midnight/wallet/seed-wallet')
+      const [
+        { SeedWallet },
+        { SYNC_BATCH_SIZES },
+        { openCachedWallet },
+        { indexerWalletSyncChain },
+      ] = await Promise.all([
+        import('@/lib/midnight/wallet/seed-wallet'),
+        import('@/lib/midnight/wallet/seed-wallet-facade'),
+        import('@/lib/midnight/wallet/sync-cache/open-cached-wallet'),
+        import('@/lib/midnight/wallet/sync-cache/wallet-sync-chain-indexer'),
+      ])
       if (attempt !== generation.current) throw new Error('Wallet connection superseded.')
-      const candidate = new SeedWallet(midnightNetwork, seed)
+      const store = new IndexedDbWalletSyncStore(indexedDB)
+      const logger = new ConsoleLogger(console).child({ component: 'SeedWallet' })
+      const chain = indexerWalletSyncChain(midnightNetwork.indexerURL)
+      const candidate = new SeedWallet(midnightNetwork, seed, {
+        open: (keys, onProgress, signal) =>
+          openCachedWallet({
+            keys,
+            config: midnightNetwork,
+            syncBatchSize: SYNC_BATCH_SIZES.browser,
+            store,
+            chain,
+            logger,
+            onProgress,
+            signal,
+          }),
+        store,
+        logger,
+      })
       active.current = candidate
       await candidate.initialise(
         (progress) => {
@@ -133,7 +170,11 @@ export function MidnightWalletProvider({ children }: { children: ReactNode }): R
     })()
       .catch((failure: unknown) => {
         if (attempt === generation.current) {
-          void active.current?.disconnect().catch(() => undefined)
+          const failed = active.current
+          if (failed !== null) {
+            const ended = isSeedWallet(failed) ? failed.disconnectAndForget() : failed.disconnect()
+            void ended.catch(() => undefined)
+          }
           active.current = null
           installedSeed.current = null
           seedStorage.clear()

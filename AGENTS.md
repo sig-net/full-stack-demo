@@ -222,6 +222,8 @@ Keep setup instructions and application reference material in README.md and docs
   `logger.child({ component: '<ClassName>' })`. Nothing under `src` calls `console`, and
   `no-console` fails lint. The console bridge (`src/server/console-bridge.ts`) exists for code
   the repository does not own and is installed by the start-up in json format only.
+- The page logs through `ConsoleLogger` (`src/lib/logging/logger-console.ts`), which the wallet
+  context builds over the browser console.
 - Four levels and no others. `error`: work was lost or an invariant broke and a person must look,
   always with `err`. `warn`: degraded but handled. `info`: the process lifecycle and every
   resource created and state transition. `debug`: the mechanics.
