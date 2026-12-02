@@ -207,7 +207,7 @@ const flushCases: FlushCase[] = [
         {
           level: 'warn',
           message: 'wallet sync state write failed',
-          fields: { networkId: 'preview', err: new Error('disk full') },
+          fields: { networkId: 'preview', err: new Error('Error') },
         },
       ])
     },
@@ -277,6 +277,32 @@ describe('WalletSyncWriter.flush', () => {
     }
     expect(count()).toBe(c.captureCount)
     await c.check(store, logger)
+  })
+
+  test('a failed write logs the kind of the error and none of its text', async () => {
+    const text = JSON.stringify(fixture.envelope)
+    const store = mock<WalletSyncStore>('store', {
+      write: () =>
+        Promise.reject(
+          new Error(`Failed query: insert into wallet_sync_state\nparams: ${text}`, {
+            cause: Object.assign(new Error(`row too large: ${text}`), { code: '54000' }),
+          }),
+        ),
+    })
+    const logger = new RecordingLogger()
+    const writer = new WalletSyncWriter(store, key, header, () => Promise.resolve(synced), logger)
+    await expect(writer.flush(true)).resolves.toBe(false)
+
+    expect(logger.lines).toEqual([
+      {
+        level: 'warn',
+        message: 'wallet sync state write failed',
+        fields: { networkId: 'preview', err: new Error('Error caused by Error [54000]') },
+      },
+    ])
+    const err = logger.lines[0]?.fields.err
+    expect(err?.cause).toBeUndefined()
+    expect(sharesRun(err?.message ?? '', text, 16)).toBe(false)
   })
 
   test('runs one capture at a time when flushes overlap', async () => {
@@ -432,3 +458,11 @@ describe('WalletSyncWriter interval', () => {
     await c.run()
   })
 })
+
+/** Whether `text` holds a run of `length` characters that `source` holds too. */
+function sharesRun(text: string, source: string, length: number): boolean {
+  for (let start = 0; start + length <= text.length; start += 1) {
+    if (source.includes(text.slice(start, start + length))) return true
+  }
+  return false
+}
