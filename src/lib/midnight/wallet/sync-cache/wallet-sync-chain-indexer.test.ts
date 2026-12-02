@@ -63,6 +63,47 @@ describe('indexerWalletSyncChain', () => {
     await expect(chain.readBlock(3)).resolves.toBeUndefined()
   })
 
+  test('hands the signal to the request', async () => {
+    const answer = indexerOf(
+      new Map([
+        [0, { hash: 'aa', ...QUIET }],
+        [1, { hash: 'b1', ...QUIET }],
+      ]),
+    )
+    const handed: (AbortSignal | null | undefined)[] = []
+    const chain = indexerWalletSyncChain(INDEXER_URL, (input, init) => {
+      handed.push(init?.signal)
+      return answer(input, init)
+    })
+    const { signal } = new AbortController()
+    await chain.readBlock(1, signal)
+    await chain.readTip(signal)
+    await readChainAnchor(chain, signal)
+
+    // One block read, a tip read that searches both blocks, and the anchor's two reads.
+    expect(handed).toEqual([signal, signal, signal, signal, signal])
+  })
+
+  test("an aborted request rejects with the signal's reason", async () => {
+    const reason = new Error('the wallet was disconnected')
+    const controller = new AbortController()
+    const chain = indexerWalletSyncChain(
+      INDEXER_URL,
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('This operation was aborted', 'AbortError'))
+          })
+        }),
+    )
+    const block = expect(chain.readBlock(1, controller.signal)).rejects.toBe(reason)
+    const tip = expect(chain.readTip(controller.signal)).rejects.toBe(reason)
+    controller.abort(reason)
+    await block
+    await tip
+    await expect(chain.readBlock(1, controller.signal)).rejects.toBe(reason)
+  })
+
   test('finds the newest transaction and ledger event within 64 blocks of the tip', async () => {
     const chain = indexerWalletSyncChain(
       INDEXER_URL,
