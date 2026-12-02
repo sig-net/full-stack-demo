@@ -106,6 +106,14 @@ export const midnightTransactionsV1 = pgTable(
   ],
 )
 
+/** One row per wallet sync state resource, keyed by its resource name. */
+export const midnightWalletSyncStatesV1 = pgTable('midnight_wallet_sync_states_v1', {
+  name: text('name').primaryKey(),
+  text: text('text'),
+  createTime: timestamp('create_time', { withTimezone: true }).notNull(),
+  updateTime: timestamp('update_time', { withTimezone: true }).notNull(),
+})
+
 /**
  * One row per Ethereum transaction resource, keyed by its resource name. The partial unique index
  * allows one live transaction per parent, so two resolvers cannot both start a retry.
