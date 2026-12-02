@@ -15,6 +15,7 @@ import type {
   OpenWallet,
 } from '@/lib/midnight/wallet/sync-cache/open-cached-wallet'
 import { transferNight } from '@/lib/midnight/wallet/transfer-night'
+import { WalletStart } from '@/lib/midnight/wallet/wallet-start'
 
 /**
  * The faucet over the funding wallet's seed, its wallet opened on the first funding and kept
@@ -24,18 +25,19 @@ import { transferNight } from '@/lib/midnight/wallet/transfer-night'
 export class LocalMidnightFaucetServiceSeedImpl implements LocalMidnightFaucetService {
   private readonly config: MidnightNetworkConfig
   private readonly keys: AccountKeys
-  private readonly open: OpenWallet
   private readonly logger: Logger
-  private starting: Promise<OpenedCachedWallet> | undefined
-  /** Aborts the open in `starting` until it completes. */
-  private abortStart: AbortController | undefined
+  private readonly walletStart: WalletStart<OpenedCachedWallet>
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(config: MidnightNetworkConfig, seed: string, open: OpenWallet, logger: Logger) {
     this.config = config
     this.keys = deriveAccountKeys(seed, config.networkId)
-    this.open = open
     this.logger = logger
+    this.walletStart = new WalletStart({
+      open: (signal) => open(this.keys, () => undefined, signal),
+      stop: (opened) => opened.stop(),
+      stoppedReason: 'The faucet wallet was stopped',
+    })
   }
 
   fundNight(args: FundNightArgs): Promise<NightFunding> {
@@ -49,7 +51,7 @@ export class LocalMidnightFaucetServiceSeedImpl implements LocalMidnightFaucetSe
     amount = NIGHT_FAUCET_AMOUNT,
   }: FundNightArgs): Promise<NightFunding> {
     const started = Date.now()
-    const { facade } = await this.started()
+    const { facade } = await this.walletStart.started()
     const state = await facade.waitForSyncedState()
     if (state.dust.balance(new Date()) < FUNDER_DUST_MINIMUM) {
       await registerNightForDust(facade, this.keys, state)
@@ -68,44 +70,12 @@ export class LocalMidnightFaucetServiceSeedImpl implements LocalMidnightFaucetSe
 
   /**
    * Aborts an open in progress or stops the opened wallet, which saves its sync state one last
-   * time, and forgets it so that a later funding opens the wallet again. Resolves at once when
-   * no funding opened the wallet, and never rejects because an aborted open did.
+   * time, and forgets it so that a later funding opens the wallet again once that save has landed.
+   * Resolves at once when no funding opened the wallet, and never rejects because an aborted open
+   * did.
    */
   async stop(): Promise<void> {
-    const starting = this.starting
-    if (starting === undefined) return
-    this.abortStart?.abort(new Error('The faucet wallet was stopped'))
-    this.starting = undefined
-    this.abortStart = undefined
-    let opened: OpenedCachedWallet
-    try {
-      opened = await starting
-    } catch {
-      // An aborted open has stopped its wallet itself.
-      return
-    }
-    await opened.stop()
-  }
-
-  private started(): Promise<OpenedCachedWallet> {
-    if (this.starting !== undefined) return this.starting
-    const abortStart = new AbortController()
-    const starting = this.open(this.keys, () => undefined, abortStart.signal).then(
-      (opened) => {
-        if (this.starting === starting) this.abortStart = undefined
-        return opened
-      },
-      (error: unknown) => {
-        if (this.starting === starting) {
-          this.starting = undefined
-          this.abortStart = undefined
-        }
-        throw error
-      },
-    )
-    this.starting = starting
-    this.abortStart = abortStart
-    return starting
+    await this.walletStart.stop()
   }
 }
 
