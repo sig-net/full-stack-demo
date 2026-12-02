@@ -208,6 +208,10 @@ import { LocalMidnightFaucetServiceSeedImpl } from '@/lib/midnight/local-faucet-
 import type { RelayerWallet } from '@/lib/midnight/wallet/relayer-wallet'
 import { RelayerWalletSeedImpl } from '@/lib/midnight/wallet/relayer-wallet-seed-impl'
 import { startSyncedSeedFacade, SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
+import type { WalletSyncStateRepository } from '@/lib/midnight/wallet/sync-cache/wallet-sync-state-repository'
+import { WalletSyncStateRepositorySQLImpl } from '@/lib/midnight/wallet/sync-cache/wallet-sync-state-repository-sql-impl'
+import type { WalletSyncStore } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store'
+import { WalletSyncStoreSQLImpl } from '@/lib/midnight/wallet/sync-cache/wallet-sync-store-sql-impl'
 import { sweep, type SweepTask } from '@/lib/sweep'
 
 /**
@@ -308,6 +312,10 @@ export interface MidnightBackend {
   readonly localFaucetV1: {
     readonly service: LocalMidnightFaucetService | null
     readonly adaptor: LocalMidnightFaucetServiceAdaptor
+  }
+  readonly walletSyncStateV1: {
+    readonly repository: WalletSyncStateRepository
+    readonly store: WalletSyncStore
   }
   readonly transactionV1: {
     readonly repository: MidnightTransactionRepository
@@ -750,6 +758,7 @@ function createMidnight(
         logger.child({ component: 'LocalMidnightFaucetServiceSeedImpl' }),
       )
     : null
+  const walletSyncStateRepository = new WalletSyncStateRepositorySQLImpl(db.database)
   return {
     relayerWallet,
     publicDataProvider,
@@ -759,6 +768,10 @@ function createMidnight(
         localMidnightFaucetService,
         logger.child({ component: 'LocalMidnightFaucetServiceAdaptor' }),
       ),
+    },
+    walletSyncStateV1: {
+      repository: walletSyncStateRepository,
+      store: new WalletSyncStoreSQLImpl(walletSyncStateRepository),
     },
     transactionV1,
     ethereumErc20Vault: createMidnightEthereumErc20Vault(

@@ -159,6 +159,13 @@ CREATE TABLE "midnight_transactions_v1" (
 	"update_time" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "midnight_wallet_sync_states_v1" (
+	"name" text PRIMARY KEY NOT NULL,
+	"text" text,
+	"create_time" timestamp with time zone NOT NULL,
+	"update_time" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
 CREATE UNIQUE INDEX "ethereum_transactions_v1_live" ON "ethereum_transactions_v1" USING btree ("parent") WHERE "ethereum_transactions_v1"."state" not in ('Succeeded', 'Failed');--> statement-breakpoint
 CREATE INDEX "event_outbox_entries_v1_unsent" ON "event_outbox_entries_v1" USING btree ("sent","created_at");--> statement-breakpoint
 CREATE INDEX "midnight_ethereum_erc20_vault_deposits_v1_deposit_account" ON "midnight_ethereum_erc20_vault_deposits_v1" USING btree ("deposit_account");--> statement-breakpoint
