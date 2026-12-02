@@ -1833,9 +1833,13 @@ wallet components read its types and the connection status label.
   seed and keys on disconnect. `seed-wallet-facade.ts` holds the key derivation, the facade
   construction and the transaction provider it builds on.
   The seed wallet opens from its sync state saved in the page's IndexedDB when that state is
-  valid for it and its chain, and keeps that state current while connected. The state is removed
-  whenever the page forgets the seed: on the user's disconnect and on a failed connection. A
-  reload leaves it, so the restored wallet resumes from it.
+  valid for it and its chain, and keeps that state current while connected. A reload leaves it,
+  so the restored wallet resumes from it.
+- `forget-seed-wallet.ts` is what the page runs whenever it forgets the seed, on the user's
+  disconnect and on a failed connection: it ends the wallet, then clears every saved sync state
+  in the page's IndexedDB, whichever wallet or network it was saved for. It also watches the
+  stored seed, so a tab follows a disconnect made in another tab: it disconnects its own wallet
+  and clears the saved states again.
 - `MidnightWalletProvider` (`src/components/contexts/MidnightWalletContext.tsx`) owns one wallet
   at a time. It reads the Midnight network from `useConfig()`, so it renders inside
   `ConfigProvider`, which is why `AppBar` sits in the `(configured)` layout. Each disconnect
