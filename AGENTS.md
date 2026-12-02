@@ -301,8 +301,8 @@ Keep setup instructions and application reference material in README.md and docs
   generated code/assets, not just matching version strings. Copied component upgrades require
   reviewing source, CSS, runtime dependencies and consumer APIs separately from the CLI version.
 - Keep tooling and installation caches project-local. Preserve unrelated working-tree changes,
-  running services, browser ownership and submitted-operation evidence. Do not commit or push
-  without explicit authorisation. Only run a production build when explicitly requested.
+  running services, browser ownership and submitted-operation evidence.
+  Only run a production build when explicitly requested.
 - Run `yarn lint && yarn typecheck` after the final edit, plus checks appropriate to the affected
   behaviour. Confirm changed files are actually covered. Do not weaken checks to get a pass.
   Report failures and warning counts honestly. A dev server or production build is not a
