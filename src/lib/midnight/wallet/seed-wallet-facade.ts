@@ -6,7 +6,7 @@ import {
   type WalletProvider,
 } from '@midnight-ntwrk/midnight-js/types'
 import * as ledger from '@midnightntwrk/ledger-v9'
-import type { FacadeState } from '@midnightntwrk/wallet-sdk-facade'
+import type { FacadeState, ResolvedConfiguration } from '@midnightntwrk/wallet-sdk-facade'
 import { bytesToHex, hexToBytes as sigNetHexToBytes } from '@sig-net/midnight'
 import {
   type FinalizedTx,
@@ -207,21 +207,31 @@ export function initialiseWalletFacade(
       UnshieldedWallet(cfg).startWithPublicKey(
         UnshieldedPublicKey.fromKeyStore(keys.unshieldedKeystore),
       ),
-    dust: (cfg) => {
-      // DustWallet's declared configuration omits the sync fields its default sync reads.
-      const dustConfiguration: DefaultDustConfiguration & SyncService.DefaultSyncConfiguration = {
-        ...cfg,
-        batchUpdates: { size: syncBatchSize },
-      }
-      return DustWallet(dustConfiguration).startWithSeed(
+    dust: (cfg) =>
+      DustWallet(dustWalletConfiguration(cfg, syncBatchSize)).startWithSeed(
         keys.seeds.dust,
         ledger.LedgerParameters.initialParameters().dust,
-      )
-    },
+      ),
   })
 }
 
 const DISCONNECTED = 'Wallet disconnected.'
+
+/** The DUST wallet starts at the chain's ledger 9 upgrade, so it holds no DUST history from before it. */
+export const SKIP_LEDGER_V8_DUST_HISTORY = true
+
+/** The configuration every demo DUST wallet starts with, applying `syncBatchSize` indexer events per batch. */
+export function dustWalletConfiguration(
+  cfg: ResolvedConfiguration,
+  syncBatchSize: number,
+): DefaultDustConfiguration & SyncService.DefaultSyncConfiguration {
+  // DustWallet's declared configuration omits the sync fields its default sync reads.
+  return {
+    ...cfg,
+    batchUpdates: { size: syncBatchSize },
+    skipLedgerV8DustHistory: SKIP_LEDGER_V8_DUST_HISTORY,
+  }
+}
 
 /** Starts a facade over the keys and resolves once it has synced with the chain, which can take minutes on a long chain. */
 export async function startSyncedSeedFacade(
