@@ -407,6 +407,8 @@ The backend reaches Postgres through [Drizzle ORM](https://orm.drizzle.team) on 
 - `scripts/migrate.ts` applies the `drizzle` migration to the database at `DB_CONNECTION_STRING`
   with production dependencies alone. The production image ships it with the `drizzle` folder, and
   a deployment runs `node scripts/migrate.ts` from `/app` before the server starts.
+- `midnight_wallet_sync_states_v1` holds the saved sync states of the relayer's and the local
+  NIGHT faucet's wallets (see [Wallet sync cache](#wallet-sync-cache)).
 
 ### Transactions
 
@@ -898,9 +900,9 @@ midnight-js provider set, so the SDK balances and submits a call itself, and it 
 when nothing has. The wallet's public keys go into every permissionless circuit call it will later
 balance. The wallet must hold NIGHT registered for DUST on the configured network. On the local
 stack it is one of the wallets the stack's test harness funded.
-The wallet opens from its sync state saved in Postgres when that state is valid for it and its
-chain, and keeps that state current while it runs. The backend's `stop()` stops it, and the local
-NIGHT faucet's wallet likewise, which saves each one's sync state a last time.
+The wallet opens from its sync state saved in Postgres (see
+[Wallet sync cache](#wallet-sync-cache)). The backend's `stop()` stops it, and the local NIGHT
+faucet's wallet likewise.
 
 ### Vault circuits and ledger
 
@@ -1176,22 +1178,25 @@ hands the wallet a child that names it as `SeedWallet`.
 Each line is written once, by the component that made the decision it reports, never by its
 caller:
 
-| Message                                                                                                                        | Level        | Written by                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------------ | ------------ | -------------------------------------------------------------------------------------- |
-| `method called`                                                                                                                | debug        | Every adaptor method, with `method` and, for a caller's call, `caller`.                |
-| `transaction opened`, `transaction committed`, `transaction rolled back`                                                       | debug        | `UnitOfWork`, with `durationMs`. A call that joins an open transaction writes nothing. |
-| `resource created`, `transition applied`                                                                                       | info         | The state controllers' create methods and `transition()`.                              |
-| `event queued`                                                                                                                 | debug        | The outbox publisher, with `event`, `eventId` and `key`.                               |
-| `outbox batch relayed`                                                                                                         | debug        | The outbox processor, with `count`, when a batch held entries.                         |
-| `event sent`                                                                                                                   | debug        | The Kafka publisher.                                                                   |
-| `event received`, `event dispatched`                                                                                           | debug        | The consumer hub, with `partition` and `offset`, then the `count` of consumers.        |
-| `handling event`                                                                                                               | debug        | `LifecycleEventConsumer` and the flush consumer, with the `resource` the event nudges. |
-| `resolving`, `state conflict swallowed`, `resolve failed`                                                                      | debug, error | The resolvers. A failed resolve in a sweep is an error, a swallowed conflict is debug. |
-| `transaction proved`, `transaction submitted`, `transaction broadcast`, `transaction already mined`, `transaction status read` | debug        | The Midnight and Ethereum ledgers, with `txId` and `durationMs`.                       |
-| `circuit call built`                                                                                                           | debug        | The vault circuits, with `circuit` and `durationMs`.                                   |
-| `flush started`, `flush landed`, `nothing to flush`, `flush lost a race, running again`, `flush failed`                        | debug, error | The flusher. Only a failed flush is an error.                                          |
-| `sweep task ran`, `sweep pass ended`, `sweep task failed`                                                                      | debug, error | The sweep, with `task` and `durationMs`.                                               |
-| `relayer wallet syncing`                                                                                                       | info         | `RelayerWalletSeedImpl` while its first sync runs, with each wallet's position.        |
+| Message                                                                                                                        | Level        | Written by                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `method called`                                                                                                                | debug        | Every adaptor method, with `method` and, for a caller's call, `caller`.                                                 |
+| `transaction opened`, `transaction committed`, `transaction rolled back`                                                       | debug        | `UnitOfWork`, with `durationMs`. A call that joins an open transaction writes nothing.                                  |
+| `resource created`, `transition applied`                                                                                       | info         | The state controllers' create methods and `transition()`.                                                               |
+| `event queued`                                                                                                                 | debug        | The outbox publisher, with `event`, `eventId` and `key`.                                                                |
+| `outbox batch relayed`                                                                                                         | debug        | The outbox processor, with `count`, when a batch held entries.                                                          |
+| `event sent`                                                                                                                   | debug        | The Kafka publisher.                                                                                                    |
+| `event received`, `event dispatched`                                                                                           | debug        | The consumer hub, with `partition` and `offset`, then the `count` of consumers.                                         |
+| `handling event`                                                                                                               | debug        | `LifecycleEventConsumer` and the flush consumer, with the `resource` the event nudges.                                  |
+| `resolving`, `state conflict swallowed`, `resolve failed`                                                                      | debug, error | The resolvers. A failed resolve in a sweep is an error, a swallowed conflict is debug.                                  |
+| `transaction proved`, `transaction submitted`, `transaction broadcast`, `transaction already mined`, `transaction status read` | debug        | The Midnight and Ethereum ledgers, with `txId` and `durationMs`.                                                        |
+| `circuit call built`                                                                                                           | debug        | The vault circuits, with `circuit` and `durationMs`.                                                                    |
+| `flush started`, `flush landed`, `nothing to flush`, `flush lost a race, running again`, `flush failed`                        | debug, error | The flusher. Only a failed flush is an error.                                                                           |
+| `sweep task ran`, `sweep pass ended`, `sweep task failed`                                                                      | debug, error | The sweep, with `task` and `durationMs`.                                                                                |
+| `relayer wallet syncing`                                                                                                       | info         | `RelayerWalletSeedImpl` while its first sync runs, with each wallet's position.                                         |
+| `wallet sync state restored`, `wallet sync state not kept: no block past genesis`                                              | info         | The wallet's cached open, with `networkId`, named by the wallet's `component`. See [A refused state](#a-refused-state). |
+| `wallet sync state refused`, `wallet sync state not read`, `wallet sync state not removed`                                     | warn         | The wallet's cached open, with `networkId` and `err`, and the rejection in `outcome` on a refusal.                      |
+| `wallet sync state not written`, `wallet sync state not written: snapshots disagree`, `wallet sync state write failed`         | warn         | The wallet's sync state writer, with `networkId` and `err`, or `count` when the snapshots disagree.                     |
 
 A `transition applied` line is written inside the database transaction that holds the write, so a
 transition whose transaction then rolls back is followed by `transaction rolled back`.
@@ -1202,26 +1207,26 @@ The message is a constant lower-case fact, so lines group by it, and everything 
 goes in a field. `LogFields` is the vocabulary, and a field literal with any other key does not
 compile:
 
-| Field                                           | Value                                                                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `component`                                     | The class or loop that wrote the line.                                                                  |
-| `resource`                                      | A resource name, such as `callers/{caller}/deposits/{deposit}`.                                         |
-| `parent`                                        | The resource a child resource serves, on a Midnight transaction, Ethereum transaction or vault request. |
-| `state`, `fromState`, `toState`                 | A resource's state when the line was written, and a transition's two ends.                              |
-| `action`                                        | The state machine action a transition applied or a conflict refused.                                    |
-| `event`, `eventId`, `key`                       | An event's type, id and Kafka key. The key is the name of the resource the event is about.              |
-| `partition`, `offset`                           | Where a consumed event sat on the topic.                                                                |
-| `caller`                                        | The caller's derived name, `callers/{caller}`.                                                          |
-| `method`                                        | The adaptor method a server action reached.                                                             |
-| `task`                                          | A sweep task.                                                                                           |
-| `circuit`, `txId`, `requestId`                  | A vault circuit, a Midnight transaction id or Ethereum hash, a signet request id.                       |
-| `outcome`, `blockHeight`, `lastSeen`            | What a ledger read reported, and the block heights a vault queue check compared.                        |
-| `count`, `durationMs`, `intervalMs`             | How many, how long, and how often.                                                                      |
-| `networkId`, `chainId`, `logLevel`, `logFormat` | The configuration summary on `backend started`.                                                         |
-| `shieldedApplied`, `shieldedHead`               | The last indexer update id the shielded wallet applied, and the head it syncs towards.                  |
-| `unshieldedApplied`, `unshieldedHead`           | The same for the unshielded wallet.                                                                     |
-| `dustApplied`, `dustHead`                       | The same for the DUST wallet.                                                                           |
-| `err`                                           | The error the line reports.                                                                             |
+| Field                                           | Value                                                                                                                                        |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `component`                                     | The class or loop that wrote the line.                                                                                                       |
+| `resource`                                      | A resource name, such as `callers/{caller}/deposits/{deposit}`.                                                                              |
+| `parent`                                        | The resource a child resource serves, on a Midnight transaction, Ethereum transaction or vault request.                                      |
+| `state`, `fromState`, `toState`                 | A resource's state when the line was written, and a transition's two ends.                                                                   |
+| `action`                                        | The state machine action a transition applied or a conflict refused.                                                                         |
+| `event`, `eventId`, `key`                       | An event's type, id and Kafka key. The key is the name of the resource the event is about.                                                   |
+| `partition`, `offset`                           | Where a consumed event sat on the topic.                                                                                                     |
+| `caller`                                        | The caller's derived name, `callers/{caller}`.                                                                                               |
+| `method`                                        | The adaptor method a server action reached.                                                                                                  |
+| `task`                                          | A sweep task.                                                                                                                                |
+| `circuit`, `txId`, `requestId`                  | A vault circuit, a Midnight transaction id or Ethereum hash, a signet request id.                                                            |
+| `outcome`, `blockHeight`, `lastSeen`            | What a ledger read reported or why a wallet sync state was refused, and the block heights a vault queue check compared.                      |
+| `count`, `durationMs`, `intervalMs`             | How many, how long, and how often.                                                                                                           |
+| `networkId`, `chainId`, `logLevel`, `logFormat` | The configuration summary on `backend started`.                                                                                              |
+| `shieldedApplied`, `shieldedHead`               | The last indexer update id the shielded wallet applied, and the head it syncs towards, which is 0 until the wallet receives its first batch. |
+| `unshieldedApplied`, `unshieldedHead`           | The same for the unshielded wallet, whose head is also 0 until its first batch.                                                              |
+| `dustApplied`, `dustHead`                       | The same for the DUST wallet, whose head is also 0 until its first batch.                                                                    |
+| `err`                                           | The error the line reports.                                                                                                                  |
 
 A line never carries a resource object, service arguments, a `Caller`, the vault secret, a seed,
 a secret key or a transaction body. The flat field types keep objects out, and `caller` is
@@ -1832,14 +1837,10 @@ wallet components read its types and the connection status label.
   against the configured Midnight endpoints, reports synchronisation progress, and clears the
   seed and keys on disconnect. `seed-wallet-facade.ts` holds the key derivation, the facade
   construction and the transaction provider it builds on.
-  The seed wallet opens from its sync state saved in the page's IndexedDB when that state is
-  valid for it and its chain, and keeps that state current while connected. A reload leaves it,
-  so the restored wallet resumes from it.
-- `forget-seed-wallet.ts` is what the page runs whenever it forgets the seed, on the user's
-  disconnect and on a failed connection: it ends the wallet, then clears every saved sync state
-  in the page's IndexedDB, whichever wallet or network it was saved for. It also watches the
-  stored seed, so a tab follows a disconnect made in another tab: it disconnects its own wallet
-  and clears the saved states again.
+  The seed wallet opens from its sync state saved in the page's IndexedDB (see
+  [Wallet sync cache](#wallet-sync-cache)).
+- `forget-seed-wallet.ts` is what the page runs whenever it forgets the seed, and what watches
+  the stored seed for another tab's change (see [What the page forgets](#what-the-page-forgets)).
 - `MidnightWalletProvider` (`src/components/contexts/MidnightWalletContext.tsx`) owns one wallet
   at a time. It reads the Midnight network from `useConfig()`, so it renders inside
   `ConfigProvider`, which is why `AppBar` sits in the `(configured)` layout. Each disconnect
@@ -1923,6 +1924,169 @@ global `Buffer` and binds `fetch` before the SDK modules load.
 
 `package.json` pins `@midnightntwrk/ledger-v9` through `resolutions`, so the wallet SDK and the
 contract packages share one ledger runtime.
+
+## Wallet sync cache
+
+Every wallet the demo runs (the relayer, the local NIGHT faucet and the page's seed wallet) saves
+its sync state and opens from it the next time, so a restart or a reload resumes the sync instead
+of starting it from the beginning of the chain. The cache lives in
+`src/lib/midnight/wallet/sync-cache/`, and `openCachedWallet()` (`open-cached-wallet.ts`) is the
+one way a demo wallet opens.
+
+### What is saved and where
+
+A saved state is one JSON text, the envelope (`wallet-sync-envelope.ts`): its format version (1,
+the only one this build reads), the network, the wallet's unshielded, shielded and DUST
+addresses, a chain anchor (the hash of the genesis block and the height and hash of one block the
+chain had reached), the `skipLedgerV8DustHistory` setting, the time it was saved, the wallet
+SDK's five snapshots (shielded, unshielded, DUST, transaction history and transaction lifecycle)
+and a SHA-256 `checksum` over every other field. It holds no seed and no secret key, and it does
+reveal the wallet's balances and transactions to anyone who can read the store.
+
+A store is three calls (`read`, `write`, `remove`) keyed by the network and the unshielded
+address (`wallet-sync-store.ts`):
+
+- The relayer and the local NIGHT faucet keep their states in Postgres, in the table
+  `midnight_wallet_sync_states_v1`, one row per wallet and network named
+  `midnight-networks/{networkId}/wallet-sync-states/{unshieldedAddress}`. A removed state keeps
+  its row with a null `text`, which the store reads as no state.
+- The page keeps its state in IndexedDB, in the database `full-stack-demo`, object store
+  `wallet-sync-states`, keyed by `[networkId, unshieldedAddress]`.
+
+The writer (`wallet-sync-writer.ts`) keeps the state of a running wallet current. It captures the
+wallet every 10 seconds and writes the snapshots only when they differ from the last ones
+written, writes once when the first sync completes, and once more when the wallet stops. It
+writes nothing when the captured snapshots do not record their own identity, network and cursor,
+and nothing when three captures in a row find the unshielded snapshot and the transaction history
+in disagreement, so the last readable state stays in the store. An open that fails or is aborted
+writes nothing, and while the chain has no block past genesis no state is kept at all.
+
+### What is checked before a saved state is used
+
+A saved state is used only when it passes three checks, in this order
+(`wallet-sync-validation.ts`):
+
+1. Against the wallet, with no network access (`wallet-sync-envelope-check.ts`): the text parses
+   as this build's format with every field present, non-empty and nothing else, the checksum
+   seals every other field, and the network, the DUST setting, the addresses, the network each
+   snapshot records, the public keys inside the snapshots and the owner of every unshielded UTXO
+   are this wallet's. Last, the unshielded UTXOs must agree with the transaction history. The
+   wallet SDK restores another seed's or another network's snapshot without complaint, which is
+   why the facts inside the snapshots are read here.
+2. Against the chain (`wallet-sync-chain-check.ts`): the chain holds the anchor's genesis, the
+   seen block lies past genesis and is the chain's block at its height, and no snapshot's cursor
+   runs past the chain's newest ledger event or transaction.
+3. A trial restore of every snapshot through the wallet SDK (`wallet-sync-facade-state.ts`).
+
+The first check that fails refuses the state with one of these kinds:
+
+| Rejection                       | What it means                                                                                                                                                                            |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unparseable`                   | The text is not JSON, not an object with a format version, has a field missing, empty, of the wrong type or unknown, or a snapshot does not record its own identity, network and cursor. |
+| `unsupported-format`            | The text was written in a format other than the one this build reads.                                                                                                                    |
+| `checksum-mismatch`             | The contents do not match the checksum they were saved with: the text was damaged or edited.                                                                                             |
+| `network-mismatch`              | The envelope or one of its snapshots was saved for another network.                                                                                                                      |
+| `dust-history-setting-mismatch` | The state was saved with the other `skipLedgerV8DustHistory` setting, which a restore cannot change.                                                                                     |
+| `identity-mismatch`             | An address, a public key or an unshielded UTXO's owner belongs to another wallet.                                                                                                        |
+| `inconsistent-snapshots`        | The unshielded snapshot and the transaction history disagree.                                                                                                                            |
+| `chain-mismatch`                | The chain has another genesis, the seen block is the genesis block or not on this chain, or a cursor runs past the chain's tip.                                                          |
+| `snapshot-unreadable`           | The wallet SDK refuses to restore one of the snapshots.                                                                                                                                  |
+
+### A refused state
+
+A refused state is logged, removed from its store, and the wallet syncs from scratch. The writer
+then saves a fresh state once the first sync completes. Every line the cache writes carries
+`networkId` and is written by the wallet it concerns: `RelayerWalletSeedImpl` or
+`LocalMidnightFaucetServiceSeedImpl` in the server log, `SeedWallet` in the page's browser
+console (see [Logging](#logging)).
+
+| Message                                             | Level | What it says                                                                                 |
+| --------------------------------------------------- | ----- | -------------------------------------------------------------------------------------------- |
+| `wallet sync state restored`                        | info  | The saved state passed every check, and the wallet resumes from it.                          |
+| `wallet sync state not kept: no block past genesis` | info  | The chain is new, so no state is saved for this run of the wallet.                           |
+| `wallet sync state refused`                         | warn  | The state was refused, with the kind in `outcome` and what disagreed in `err`, then removed. |
+| `wallet sync state not read`                        | warn  | The store could not be read, with `err`, and the wallet syncs from scratch.                  |
+| `wallet sync state not removed`                     | warn  | A refused state could not be removed, with `err`. The wallet still syncs from scratch.       |
+| `wallet sync state not written`                     | warn  | The captured snapshots do not record their own facts, with `err`, so nothing was written.    |
+| `wallet sync state not written: snapshots disagree` | warn  | Three captures found the unshielded snapshot and the history in disagreement, with `count`.  |
+| `wallet sync state write failed`                    | warn  | A capture or the store's write failed, with `err`. The wallet runs on.                       |
+
+The cache never stops a wallet from starting because of its store. Two cases fail the open and
+leave the saved state in place, since neither says anything about the state: a chain that cannot
+be read, and a seen block past the tip on a deployed network, where only an indexer still
+catching up explains it (on `undeployed`, whose chain restarts under the same genesis, that state
+is refused as `chain-mismatch`). For the relayer either case is the error `relayer wallet failed
+to start, the next relayer transaction retries`.
+
+A log line quotes nothing of a saved state. A store's failure is named by the kind of its error
+and never by its message, which can hold the whole state or the wallet's address. A refusal's
+detail quotes at most 64 characters of any single value read from a state, and a snapshot the
+SDK cannot restore is named by its part and the kind of the SDK's error.
+
+### What the page forgets
+
+Whenever the page forgets the seed, it ends the wallet and then clears every saved state in its
+IndexedDB store, whichever wallet or network it was saved for (`forget-seed-wallet.ts`). That
+happens when the user disconnects, when a connection fails, and when another tab clears the
+stored seed or replaces it with another: the tab that finds a seed other than its own
+disconnects its wallet and clears the store again. A reload forgets nothing: the stored seed
+reconnects the same wallet, which resumes from its saved state.
+
+### The ledger 9 DUST start
+
+Every demo DUST wallet is built with `skipLedgerV8DustHistory` set (`SKIP_LEDGER_V8_DUST_HISTORY`
+in `seed-wallet-facade.ts`), so its DUST sync starts at the chain's ledger 9 upgrade. The wallet
+gives up the DUST history from before the upgrade, and the demo's Activity table reads the demo's
+own database, not that history. The envelope records the setting, and a state saved under the
+other setting is refused as `dust-history-setting-mismatch`.
+
+On preprod the relayer's first reported DUST position was 1857961, against a DUST head of
+2205155 once the head was known. One run each, on 2026-12-02, measured these times on preprod:
+
+| Wallet  | First sync | Resumed from its saved state   |
+| ------- | ---------- | ------------------------------ |
+| Relayer | 916.9 s    | 1.07 s, after a server restart |
+| Page    | 479.3 s    | 1.6 s, after a reload          |
+
+On the local stack, whose chain is a few hundred blocks long, the page's first sync took 1.4 s,
+so a saved state saves no time worth measuring there.
+
+### When a wallet will not sync
+
+The lines to read are the cache's lines above and the sync's own: on the server, in the server
+log, `relayer wallet syncing` (each wallet's applied position and head, at most every 10 seconds),
+`relayer wallet synced` (with `durationMs`) and `relayer wallet failed to start, the next relayer
+transaction retries`. In the page, open the browser console and read the lines of `SeedWallet`.
+
+- `wallet sync state restored`: the cache did its part, and the wallet syncs on from the saved
+  state, which the syncing lines show.
+- `wallet sync state refused`: the `outcome` names the check that failed (see the table of
+  rejections), and the wallet then syncs from scratch, which on preprod takes minutes.
+- `wallet sync state not read` or `not removed`: the store is at fault (Postgres or the page's
+  IndexedDB), and the wallet syncs from scratch.
+- `wallet sync state not written` and its two variants: the next start resumes from an older
+  state, or syncs from scratch.
+- `relayer wallet failed to start`: the indexer cannot be read, or on a deployed network it is
+  behind the saved state. Neither is the saved state's fault, and the state stays.
+- A head of 0 beside a higher applied position: the wallet has not yet received its first batch
+  from the indexer, which a restored wallet or a DUST wallet started at the ledger 9 upgrade
+  shows. The page prints `connecting` for it.
+
+To rule the cache out, run the wallet with no saved state. In the page, disconnect and connect
+again: the disconnect clears every saved state. On the server, stop it, empty the saved states
+with this statement against the database at `DB_CONNECTION_STRING`, and start it again (see
+[Start the services and the application](#5-start-the-services-and-the-application)). It empties
+the state of every server wallet, which then syncs from scratch once:
+
+```sql
+UPDATE midnight_wallet_sync_states_v1 SET text = NULL, update_time = now() WHERE text IS NOT NULL;
+```
+
+A state that is refused at every start, with the same `outcome`, is a defect in the cache: report
+it with its `outcome` and `err`.
+
+Why the cache is built as it is, and what each choice gives up, is in
+[DECISIONS.md](DECISIONS.md).
 
 ## Home page
 
