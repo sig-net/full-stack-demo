@@ -2011,12 +2011,14 @@ console (see [Logging](#logging)).
 | `wallet sync state not written: snapshots disagree` | warn  | Three captures found the unshielded snapshot and the history in disagreement, with `count`.  |
 | `wallet sync state write failed`                    | warn  | A capture or the store's write failed, with `err`. The wallet runs on.                       |
 
-The cache never stops a wallet from starting because of its store. Two cases fail the open and
-leave the saved state in place, since neither says anything about the state: a chain that cannot
-be read, and a seen block past the tip on a deployed network, where only an indexer still
-catching up explains it (on `undeployed`, whose chain restarts under the same genesis, that state
-is refused as `chain-mismatch`). For the relayer either case is the error `relayer wallet failed
-to start, the next relayer transaction retries`.
+The cache never stops a wallet from starting because of its store. On the server, two cases fail
+the open and leave the saved state in place, since neither says anything about the state: a chain
+that cannot be read, and a seen block past the tip on a deployed network, where only an indexer
+still catching up explains it (on `undeployed`, whose chain restarts under the same genesis, that
+state is refused as `chain-mismatch`). For the relayer either case is the error `relayer wallet
+failed to start, the next relayer transaction retries`. In the page, a failed open is a failed
+connection, which forgets the seed and clears the saved states (see
+[What the page forgets](#what-the-page-forgets)).
 
 A log line quotes nothing of a saved state. A store's failure is named by the kind of its error
 and never by its message, which can hold the whole state or the wallet's address. A refusal's

@@ -1,5 +1,6 @@
 import { MidnightNetwork } from '@sig-net/midnight'
 
+import { quotedValue } from '@/lib/midnight/wallet/sync-cache/quoted-value'
 import type { WalletSyncChain } from '@/lib/midnight/wallet/sync-cache/wallet-sync-chain'
 import type {
   WalletSyncEnvelope,
@@ -32,7 +33,7 @@ export async function checkWalletSyncChain(
   ])
   const beyond = (detail: string): WalletSyncRefusal => ({ rejection: 'chain-mismatch', detail })
   if (genesis?.hash !== genesisHash) {
-    return beyond(`the chain's genesis is not ${genesisHash}`)
+    return beyond(`the chain's genesis is not ${quotedValue(genesisHash)}`)
   }
   if (seenBlock.height === 0) {
     return beyond('the seen block is the genesis block, which a restarted chain repeats')
@@ -41,12 +42,12 @@ export async function checkWalletSyncChain(
     const behind = `seen block ${String(seenBlock.height)} is past the tip at ${String(tip.block.height)}`
     if (envelope.networkId === LOCAL_NETWORK_ID) return beyond(behind)
     throw new Error(
-      `the saved sync state's ${behind} on ${envelope.networkId}: the indexer is still catching up, retry once it has`,
+      `the saved sync state's ${behind} on ${quotedValue(envelope.networkId)}: the indexer is still catching up, retry once it has`,
     )
   }
   if (seen?.hash !== seenBlock.hash) {
     return beyond(
-      `the chain holds no block ${String(seenBlock.height)} ${seenBlock.hash} under genesis ${genesisHash}`,
+      `the chain holds no block ${String(seenBlock.height)} ${quotedValue(seenBlock.hash)} under genesis ${quotedValue(genesisHash)}`,
     )
   }
   const facts = snapshotFacts(envelope.snapshots)

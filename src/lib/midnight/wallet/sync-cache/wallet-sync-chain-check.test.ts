@@ -12,6 +12,19 @@ import {
 
 let fixture: WalletSyncFixture
 
+/** 5,000 characters in which no run of 5 repeats. */
+const LONG_VALUE = Array.from(
+  { length: 1000 },
+  (_, index) => `${String(index).padStart(4, '0')}-`,
+).join('')
+
+/** Whether `text` holds any run of more than 64 characters of `value`. */
+function quotesMoreThan64(text: string, value: string): boolean {
+  return Array.from({ length: value.length - 64 }, (_, start) =>
+    value.slice(start, start + 65),
+  ).some((run) => text.includes(run))
+}
+
 beforeAll(async () => {
   fixture = await buildWalletSyncFixture()
 })
@@ -155,5 +168,52 @@ describe('checkWalletSyncChain', () => {
       detail:
         "shielded cursor 1900002 past the chain's newest ledger event 1900000 or transaction 800000",
     })
+  })
+
+  test.each<{
+    name: string
+    chainAnchor: WalletSyncFixture['envelope']['chainAnchor']
+    chainGenesis: string
+  }>([
+    {
+      name: 'a genesis hash of 5,000 characters',
+      chainAnchor: { genesisHash: LONG_VALUE, seenBlock: { height: 100, hash: 'bb' } },
+      chainGenesis: 'aa',
+    },
+    {
+      name: 'a seen block hash of 5,000 characters',
+      chainAnchor: { genesisHash: 'aa', seenBlock: { height: 100, hash: LONG_VALUE } },
+      chainGenesis: 'aa',
+    },
+    {
+      name: 'a genesis hash of 5,000 characters the chain holds, under a seen block it does not',
+      chainAnchor: { genesisHash: LONG_VALUE, seenBlock: { height: 100, hash: 'b0' } },
+      chainGenesis: LONG_VALUE,
+    },
+  ])('a chain refusal quotes at most 64 characters of a saved value: $name', async (row) => {
+    const resealed = await sealWalletSyncEnvelope({
+      ...fixture.envelope,
+      chainAnchor: row.chainAnchor,
+    })
+    const chain: WalletSyncChain = {
+      ...WALLET_SYNC_FIXTURE_CHAIN,
+      readBlock: (height) =>
+        height === 0
+          ? Promise.resolve({ height: 0, hash: row.chainGenesis })
+          : WALLET_SYNC_FIXTURE_CHAIN.readBlock(height),
+    }
+    const refusal = await checkWalletSyncChain(resealed, chain)
+    expect(refusal?.rejection).toBe('chain-mismatch')
+    expect(quotesMoreThan64(refusal?.detail ?? '', LONG_VALUE)).toBe(false)
+  })
+
+  test("a lagging indexer's error quotes at most 64 characters of the network", async () => {
+    const resealed = await sealWalletSyncEnvelope({ ...fixture.envelope, networkId: LONG_VALUE })
+    const thrown = await checkWalletSyncChain(resealed, TIP_BELOW_SEEN_BLOCK).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(thrown).toBeInstanceOf(Error)
+    expect(quotesMoreThan64(thrown instanceof Error ? thrown.message : '', LONG_VALUE)).toBe(false)
   })
 })
