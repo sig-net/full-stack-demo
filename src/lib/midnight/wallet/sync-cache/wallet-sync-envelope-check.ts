@@ -1,3 +1,4 @@
+import { quotedValue } from '@/lib/midnight/wallet/sync-cache/quoted-value'
 import { schemaIssuesText } from '@/lib/midnight/wallet/sync-cache/schema-issues'
 import {
   WALLET_SYNC_FORMAT_VERSION,
@@ -41,7 +42,7 @@ export async function checkWalletSyncEnvelope(
   if (json.formatVersion !== WALLET_SYNC_FORMAT_VERSION) {
     return {
       rejection: 'unsupported-format',
-      detail: `format ${quoted(JSON.stringify(json.formatVersion))}, this build reads ${String(WALLET_SYNC_FORMAT_VERSION)}`,
+      detail: `format ${quotedValue(JSON.stringify(json.formatVersion))}, this build reads ${String(WALLET_SYNC_FORMAT_VERSION)}`,
     }
   }
   const decoded = walletSyncEnvelopeSchema.safeParse(json)
@@ -62,7 +63,7 @@ export async function checkWalletSyncEnvelope(
   if (envelope.networkId !== networkId) {
     return {
       rejection: 'network-mismatch',
-      detail: `written for ${quoted(envelope.networkId)}, opening on ${networkId}`,
+      detail: `written for ${quotedValue(envelope.networkId)}, opening on ${networkId}`,
     }
   }
   if (envelope.skipLedgerV8DustHistory !== identity.skipLedgerV8DustHistory) {
@@ -77,7 +78,7 @@ export async function checkWalletSyncEnvelope(
   if (foreignNetworks.length > 0) {
     return {
       rejection: 'network-mismatch',
-      detail: `${foreignNetworks.map(([part, id]) => `the ${part} snapshot was written for ${quoted(id)}`).join(', ')}, opening on ${networkId}`,
+      detail: `${foreignNetworks.map(([part, id]) => `the ${part} snapshot was written for ${quotedValue(id)}`).join(', ')}, opening on ${networkId}`,
     }
   }
   const { addresses } = identity
@@ -109,14 +110,4 @@ export async function checkWalletSyncEnvelope(
     }
   }
   return { envelope }
-}
-
-/** How many characters of a value read from a stored text a refusal's detail quotes. */
-const WALLET_SYNC_QUOTED_LENGTH = 64
-
-/** A value read from a stored text, as a refusal's detail quotes it. */
-function quoted(value: string): string {
-  return value.length > WALLET_SYNC_QUOTED_LENGTH
-    ? `${value.slice(0, WALLET_SYNC_QUOTED_LENGTH)} (cut)`
-    : value
 }
