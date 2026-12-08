@@ -75,6 +75,7 @@ jobs:
           context: .
           platforms: linux/arm64
           tags: ${{ env.IMAGE }}:${{ github.ref_name }}-linux-arm64
+          build-args: APP_VERSION=${{ github.ref_name }}
           outputs: type=docker,dest=/tmp/image-linux-arm64.tar
           provenance: false
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -111,6 +112,7 @@ jobs:
           context: .
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ github.ref_name }}-linux-amd64
+          build-args: APP_VERSION=${{ github.ref_name }}
           push: true
           provenance: false
       - name: Free the build cache before loading the arm64 image

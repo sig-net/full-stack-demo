@@ -70,6 +70,9 @@ RUN yarn zk-assets
 
 FROM deps AS build
 COPY . .
+# The publish workflow passes the release tag, which the app bar shows.
+ARG APP_VERSION=dev
+ENV NEXT_PUBLIC_APP_VERSION=$APP_VERSION
 RUN yarn build
 
 FROM ${NODE_IMAGE} AS runtime
