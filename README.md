@@ -1708,8 +1708,12 @@ sells (`startApproveRouter`), or the Aave static wrapper on its underlying (`sta
 Both starts and the complete are deployer-gated in the contract, which refuses any other
 identity's secret when the page builds the call, so the server needs no gate of its own (see
 [ERC-20 vault approval API](#erc-20-vault-approval-api)).
+The admin page at `/admin` (`src/components/admin-page.tsx`) opens with the vault's allowed
+tokens (`AllowedTokens`, `src/components/allowed-tokens.tsx`): each ERC20 the allowlist admits,
+with its contract and the fee the vault takes on a withdrawal, a swap, a supply and a redeem of
+it, from the same `useSupportedTokens()` read the token registry makes.
 `ApprovalService.listApprovalTargets` reads the spenders from the vault ledger and each
-allowance from the chain, for the admin page at `/admin` (`src/components/admin-page.tsx`):
+allowance from the chain, for the admin page:
 behind the vault secret it lists every spender with its allowance and an Approve control
 that builds, proves and finalises the start call in the page with a stage line above the list, and
 the approvals it starts run through the same Activity table (`ActivitySection` with the
@@ -2256,8 +2260,9 @@ supported token's decimals are its contract's own, since the vault mints the ERC
 amount one to one. The table's addresses are Sepolia's, and the local chain is a Sepolia fork, so
 it serves chain 11155111 and chain 31337 and no other.
 
-`TokenInfoRegistryProvider` (`src/components/contexts/TokenInfoRegistryContext.tsx`) fetches the
-allowlist once per page load through React Query and builds the registry from it and the config,
+`useSupportedTokens()` (`src/components/use-supported-tokens.ts`) fetches the allowlist once per
+page load through React Query, and `TokenInfoRegistryProvider`
+(`src/components/contexts/TokenInfoRegistryContext.tsx`) builds the registry from it and the config,
 holding the bundled table alone, nothing marked supported, until the list answers. The registry
 answers `get()` by token identity, `byErc20Address()` for the fund scan, and `supported()`; its
 `fingerprint` is part of the balances query key, so balances refetch when support arrives.

@@ -3,15 +3,16 @@
 import type { ReactNode } from 'react'
 
 import { ActivitySection } from '@/components/activity-section'
+import { AllowedTokens } from '@/components/allowed-tokens'
 import { ApprovalTargets } from '@/components/approval-targets'
 import { useCaller } from '@/components/contexts/CallerContext'
 import { LocalEthereumFaucetPanel } from '@/components/local-ethereum-faucet-panel'
 import { loginBlockerOf } from '@/lib/caller/wallet-login-query'
 
 /**
- * The vault's administration: the deployer's approvals of the vault's spenders. Everything
- * waits behind a connected wallet and the vault secret, and the contract itself refuses any
- * secret but the deployer's, so the page needs no gate of its own.
+ * The vault's administration: its allowed tokens and the deployer's approvals of its spenders.
+ * Everything waits behind a connected wallet and the vault secret, and the contract itself
+ * refuses any secret but the deployer's, so the page needs no gate of its own.
  */
 export function AdminPage(): ReactNode {
   const { login, loginStatus, loginError, vaultSecret } = useCaller()
@@ -42,6 +43,7 @@ export function AdminPage(): ReactNode {
           refused when the call is built.
         </p>
       </div>
+      <AllowedTokens />
       <ApprovalTargets />
       <LocalEthereumFaucetPanel />
       <ActivitySection types={['Approval']} title="Approvals" />
