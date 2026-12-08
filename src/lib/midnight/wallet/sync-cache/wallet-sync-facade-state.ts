@@ -8,7 +8,6 @@ import {
   WalletEntrySchema,
   WalletFacade,
 } from '@midnightntwrk/wallet-sdk-facade'
-import type { DustWalletClass } from '@midnightntwrk/wallet-sdk-dust-wallet'
 import type { ShieldedWalletClass } from '@midnightntwrk/wallet-sdk-shielded'
 import {
   UnshieldedWallet,
@@ -18,6 +17,7 @@ import { Either } from 'effect'
 
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
 import {
+  type DemoDustWalletClass,
   dustWalletClass,
   shieldedWalletClass,
   walletFacadeConfiguration,
@@ -109,7 +109,7 @@ export interface TrialWalletClasses {
   readonly dust: (
     cfg: ResolvedConfiguration,
     syncBatchSize: number,
-  ) => Pick<DustWalletClass, 'tryRestore'>
+  ) => Pick<DemoDustWalletClass, 'tryRestore'>
 }
 
 /** The wallet SDK's own classes, configured as every demo facade configures them. */

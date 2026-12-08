@@ -29,11 +29,15 @@ export interface SnapshotFacts {
   }
   /** The shielded wallet's cursor, an indexer ledger event id. */
   readonly shieldedEventCursor: bigint
-  /** The DUST wallet's cursor, an indexer ledger event id. */
-  readonly dustEventCursor: bigint
+  readonly dustCursor: DustCursor
   /** The unshielded wallet's cursor, an indexer transaction id. */
   readonly unshieldedTransactionCursor: bigint
 }
+
+/** The DUST wallet's position, by the sync that moved it. */
+export type DustCursor =
+  | { readonly syncKind: 'events'; readonly eventId: bigint }
+  | { readonly syncKind: 'projections'; readonly blockHeight: bigint }
 
 /**
  * Reads the facts each sub-wallet snapshot and the transaction history record about themselves.
@@ -87,7 +91,10 @@ export function snapshotFacts(snapshots: WalletSyncSnapshots): SnapshotFacts | W
       dust: dust.facts.networkId,
     },
     shieldedEventCursor: shielded.facts.offset,
-    dustEventCursor: dust.facts.offset,
+    dustCursor:
+      dust.facts.syncKind === 'events'
+        ? { syncKind: 'events', eventId: dust.facts.offset }
+        : { syncKind: 'projections', blockHeight: dust.facts.offset },
     unshieldedTransactionCursor: unshielded.facts.appliedId,
   }
 }
@@ -226,5 +233,6 @@ const dustFactsSchema = z.object({
   ...snapshotFormatFields,
   publicKey: z.object({ publicKey: z.string() }),
   networkId: z.string(),
+  syncKind: z.enum(['events', 'projections']),
   offset: decimalBigInt,
 })

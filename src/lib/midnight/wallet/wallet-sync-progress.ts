@@ -10,21 +10,24 @@ export interface WalletSyncProgress {
 export function walletSyncProgress(state: FacadeState): WalletSyncProgress {
   const unshielded = state.unshielded.progress
   return {
-    shielded: eventSyncPosition(state.shielded.progress),
+    shielded: indexedSyncPosition(state.shielded.progress),
     unshielded: {
       applied: unshielded.appliedId,
       head: unshielded.highestTransactionId,
       synced: unshielded.isStrictlyComplete(),
     },
-    dust: eventSyncPosition(state.dust.progress),
+    dust: indexedSyncPosition(state.dust.progress),
   }
 }
 
-/** One wallet's position in its indexer stream. */
+/**
+ * One wallet's position in its indexer stream: shielded counts ledger events, unshielded counts
+ * transactions and DUST counts the Merkle indices and nullifier scans of its projections pass.
+ */
 export interface SyncPosition {
-  /** The id of the last update the wallet applied. */
+  /** How far the wallet has applied. */
   readonly applied: bigint
-  /** The stream's latest id, 0 until the wallet receives its first batch. */
+  /** Where the wallet is synced, 0 until the wallet receives its first batch. */
   readonly head: bigint
   readonly synced: boolean
 }
@@ -38,8 +41,8 @@ export function formatSyncPosition(position: SyncPosition): string {
   return `${position.applied.toString()}/${position.head.toString()} (${percent.toString()}%)`
 }
 
-/** The shielded and DUST wallets' head is `highestRelevantWalletIndex`, which their completeness check compares against: their event sync leaves `highestIndex` at 0. */
-function eventSyncPosition(progress: FacadeState['shielded']['progress']): SyncPosition {
+/** The shielded and DUST wallets' head is `highestRelevantWalletIndex`, which their completeness check compares against. */
+function indexedSyncPosition(progress: FacadeState['shielded']['progress']): SyncPosition {
   return {
     applied: progress.appliedIndex,
     head: progress.highestRelevantWalletIndex,

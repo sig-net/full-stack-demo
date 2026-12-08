@@ -137,7 +137,7 @@ export async function buildWalletSyncFixture(): Promise<WalletSyncFixture> {
   const earlier: WalletSyncSnapshots = {
     shielded: withField(fresh.shielded, 'offset', '1800000'),
     unshielded: unshieldedWith(fresh.unshielded, '700000', []),
-    dust: withField(fresh.dust, 'offset', '1800000'),
+    dust: projectionsDust(fresh.dust, '90'),
     transactionHistory: JSON.stringify({ version: 'v2', entries: [] }),
     transactionLifecycle: JSON.stringify({ version: 'v2', records: [] }),
   }
@@ -240,7 +240,7 @@ function syncedSnapshots(fresh: FreshSnapshots, unshieldedAddress: string): Wall
   return {
     shielded: withField(fresh.shielded, 'offset', '1861238'),
     unshielded: unshieldedWith(fresh.unshielded, '736462', [nightUtxo(unshieldedAddress)]),
-    dust: withField(fresh.dust, 'offset', '1861885'),
+    dust: projectionsDust(fresh.dust, '120'),
     transactionHistory: JSON.stringify({
       version: 'v2',
       entries: [historyEntry(unshieldedAddress)],
@@ -291,6 +291,11 @@ function historyEntry(owner: string): object {
 
 function withField(snapshot: string, field: string, value: string): string {
   return JSON.stringify({ ...jsonObject(snapshot), [field]: value })
+}
+
+/** A DUST snapshot whose last projections pass synced to block `height`. */
+function projectionsDust(snapshot: string, height: string): string {
+  return JSON.stringify({ ...jsonObject(snapshot), syncKind: 'projections', offset: height })
 }
 
 function unshieldedWith(

@@ -64,14 +64,16 @@ export interface LogFields {
   readonly chainId?: number
   readonly logLevel?: string
   readonly logFormat?: string
-  /** The id of the last indexer update a sync applied, one field per wallet of a facade. */
+  /** How far each wallet of a facade has applied its indexer stream, on that wallet's `SyncPosition` basis. */
   readonly shieldedApplied?: bigint
   readonly unshieldedApplied?: bigint
   readonly dustApplied?: bigint
-  /** The indexer stream's latest id each wallet syncs towards, 0 until its first batch. */
+  /** Where each wallet's indexer stream is synced, 0 until its first batch. */
   readonly shieldedHead?: bigint
   readonly unshieldedHead?: bigint
   readonly dustHead?: bigint
+  /** An amount of NIGHT, in STAR. */
+  readonly nightStar?: bigint
   /** The error the line reports, serialised with its cause chain. */
   readonly err?: Error
 }

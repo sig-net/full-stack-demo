@@ -164,7 +164,7 @@ MIDNIGHT_NODE_URL=https://rpc.midnight-preprod.blockfrost.io?project_id=<token>
 The token is not a server secret here: the three URLs are part of the client configuration, so
 the token reaches the browser, appears in the configuration summary and is carried in the
 Polkadot.js Apps links the Activity table opens. Set `MIDNIGHT_RELAYER_SEED` to a wallet holding
-NIGHT registered for DUST on the network, funded through its faucet
+NIGHT on the network, which the relayer registers for DUST once it has synced, funded through its faucet
 (https://midnight-tmnight-preprod.nethermind.dev for preprod,
 https://midnight-tmnight-preview.nethermind.dev for preview).
 
@@ -900,8 +900,12 @@ it, so readiness reads the DUST of the one wallet that syncs.
 `provider()` hands the synced wallet to the SDK as the wallet and midnight provider slots of a
 midnight-js provider set, so the SDK balances and submits a call itself, and it starts the wallet
 when nothing has. The wallet's public keys go into every permissionless circuit call it will later
-balance. The wallet must hold NIGHT registered for DUST on the configured network. On the local
-stack it is one of the wallets the stack's test harness funded.
+balance. The wallet must hold NIGHT on the configured network. On the local stack it is one of
+the wallets the stack's test harness funded.
+Each start that completes registers the NIGHT the wallet holds unregistered for DUST generation,
+through `registerNightForDust()`, and logs `relayer night registered for dust` with the amount in
+`nightStar`. The start does not wait for it, and a failure is logged as
+`registering the relayer night for dust failed, the next start retries`.
 The wallet opens from its sync state saved in Postgres (see
 [Wallet sync cache](#wallet-sync-cache)). The backend's `stop()` stops it, and the local NIGHT
 faucet's wallet likewise.
@@ -2044,16 +2048,21 @@ gives up the DUST history from before the upgrade, and the demo's Activity table
 own database, not that history. The envelope records the setting, and a state saved under the
 other setting is refused as `dust-history-setting-mismatch`.
 
-On preprod the relayer's first reported DUST position was 1857961, against a DUST head of
-2205155 once the head was known. One run each, on 2026-12-02, measured these times on preprod:
+From the upgrade on, `dustWalletClass` syncs DUST from the indexer's DUST projections: the
+wallet's own generations and nullifiers, and the collapsed commitment tree. Its saved position is
+the height of the block its last pass synced to, which the cache's chain check refuses past the
+tip. It restores a state saved by the event replay too, and resyncs it from the projections.
+Its nullifier lookups run at anonymity level 2 (`DUST_NULLIFIER_ANONYMITY_LEVEL`): the SDK's
+default of 7 asks preprod for about 4,600 spends per lookup, and a wallet holding 2 DUST UTXOs did
+not sync within 240 s at that level.
+One run each, on 2026-12-08, in Node on a workstation against preprod, measured these DUST times:
 
-| Wallet  | First sync | Resumed from its saved state   |
-| ------- | ---------- | ------------------------------ |
-| Relayer | 916.9 s    | 1.07 s, after a server restart |
-| Page    | 479.3 s    | 1.6 s, after a reload          |
-
-On the local stack, whose chain is a few hundred blocks long, the page's first sync took 1.4 s,
-so a saved state saves no time worth measuring there.
+| Start                                      | DUST synced in |
+| ------------------------------------------ | -------------- |
+| A fresh seed                               | 49.7 s         |
+| A state saved by the event replay          | 44.3 s         |
+| The state that projections sync then saved | 2.3 s          |
+| A seed whose wallet holds 2 DUST UTXOs     | 65 s           |
 
 ### When a wallet will not sync
 

@@ -41,7 +41,7 @@ describe('checkWalletSyncChain', () => {
     readonly refused: boolean
   }
 
-  // The fixture's cursors: shielded 1861238, DUST 1861885, unshielded 736462.
+  // The fixture's cursors: shielded event 1861238, DUST block 120, unshielded transaction 736462.
   const ON_CHAIN = {
     genesis: 'aa',
     block100: 'bb',
@@ -66,21 +66,27 @@ describe('checkWalletSyncChain', () => {
       refused: true,
     },
     {
-      name: 'refuses both ledger cursors past the newest event',
+      name: 'refuses a shielded cursor past the newest ledger event',
       ...ON_CHAIN,
       lastLedgerEventId: 1000n,
       refused: true,
     },
     {
-      name: 'refuses a DUST cursor past the newest ledger event',
+      name: 'accepts a ledger cursor one past the newest event',
       ...ON_CHAIN,
-      lastLedgerEventId: 1861500n,
+      lastLedgerEventId: 1861237n,
+      refused: false,
+    },
+    {
+      name: 'refuses a DUST block past the tip',
+      ...ON_CHAIN,
+      tipHeight: 110,
       refused: true,
     },
     {
-      name: 'accepts a ledger cursor one past the newest event',
+      name: 'accepts a DUST block at the tip',
       ...ON_CHAIN,
-      lastLedgerEventId: 1861884n,
+      tipHeight: 120,
       refused: false,
     },
     {
@@ -166,7 +172,24 @@ describe('checkWalletSyncChain', () => {
     await expect(checkWalletSyncChain(doctored, WALLET_SYNC_FIXTURE_CHAIN)).resolves.toEqual({
       rejection: 'chain-mismatch',
       detail:
-        "shielded cursor 1900002 past the chain's newest ledger event 1900000 or transaction 800000",
+        "shielded cursor 1900002 past the chain's tip at 150, newest ledger event 1900000 or transaction 800000",
+    })
+  })
+
+  test('refuses a DUST event cursor past the newest ledger event', async () => {
+    const dust: unknown = JSON.parse(fixture.envelope.snapshots.dust)
+    if (typeof dust !== 'object' || dust === null) throw new Error('not an object')
+    const doctored = await sealWalletSyncEnvelope({
+      ...fixture.envelope,
+      snapshots: {
+        ...fixture.envelope.snapshots,
+        dust: JSON.stringify({ ...dust, syncKind: 'events', offset: '1900002' }),
+      },
+    })
+    await expect(checkWalletSyncChain(doctored, WALLET_SYNC_FIXTURE_CHAIN)).resolves.toEqual({
+      rejection: 'chain-mismatch',
+      detail:
+        "dust cursor 1900002 past the chain's tip at 150, newest ledger event 1900000 or transaction 800000",
     })
   })
 

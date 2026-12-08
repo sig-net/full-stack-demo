@@ -9,7 +9,8 @@ import type { WalletPublicKeys } from '@/lib/midnight/wallet/wallet'
 export interface RelayerWallet {
   /**
    * Starts the wallet and synchronises it with the chain, which can take minutes on a long
-   * chain. Calling it again returns the same start.
+   * chain. Calling it again returns the same start. A start that completes registers the NIGHT
+   * the wallet holds unregistered for DUST generation without waiting for that.
    */
   start(): Promise<void>
   /** Known without a start, so a call can be built for the wallet to balance later. */
