@@ -14,8 +14,18 @@ describe('walletSyncProgress', () => {
     {
       name: 'the shielded and DUST heads are highestRelevantWalletIndex, never highestIndex',
       state: facadeState({
-        shielded: { appliedIndex: 160295n, highestRelevantWalletIndex: 160295n, complete: true },
-        dust: { appliedIndex: 74906n, highestRelevantWalletIndex: 161823n, complete: false },
+        shielded: {
+          appliedIndex: 160295n,
+          highestRelevantWalletIndex: 160295n,
+          highestIndex: 0n,
+          complete: true,
+        },
+        dust: {
+          appliedIndex: 74906n,
+          highestRelevantWalletIndex: 161823n,
+          highestIndex: 412337n,
+          complete: false,
+        },
         unshielded: { appliedId: 78520n, highestTransactionId: 78520n, complete: true },
       }),
       expected: {
@@ -57,16 +67,16 @@ describe('formatSyncPosition', () => {
 })
 
 function facadeState(progress: {
-  shielded: EventProgress
-  dust: EventProgress
+  shielded: IndexedProgress
+  dust: IndexedProgress
   unshielded: { appliedId: bigint; highestTransactionId: bigint; complete: boolean }
 }): FacadeState {
   return mock<FacadeState>('FacadeState', {
     shielded: mock<FacadeState['shielded']>('ShieldedWalletState', {
-      progress: eventProgress('shielded', progress.shielded),
+      progress: indexedProgress('shielded', progress.shielded),
     }),
     dust: mock<FacadeState['dust']>('DustWalletState', {
-      progress: eventProgress('dust', progress.dust),
+      progress: indexedProgress('dust', progress.dust),
     }),
     unshielded: mock<FacadeState['unshielded']>('UnshieldedWalletState', {
       progress: mock<FacadeState['unshielded']['progress']>('UnshieldedSyncProgress', {
@@ -78,21 +88,22 @@ function facadeState(progress: {
   })
 }
 
-interface EventProgress {
+/** `highestIndex` is 0 under the shielded event sync and a block height under the DUST projections sync. */
+interface IndexedProgress {
   appliedIndex: bigint
   highestRelevantWalletIndex: bigint
+  highestIndex: bigint
   complete: boolean
 }
 
-/** `highestIndex` stays 0, as the SDK's event sync leaves it. */
-function eventProgress(
+function indexedProgress(
   wallet: string,
-  progress: EventProgress,
+  progress: IndexedProgress,
 ): FacadeState['shielded']['progress'] {
   return mock<FacadeState['shielded']['progress']>(`${wallet} SyncProgress`, {
     appliedIndex: progress.appliedIndex,
     highestRelevantWalletIndex: progress.highestRelevantWalletIndex,
-    highestIndex: 0n,
+    highestIndex: progress.highestIndex,
     isStrictlyComplete: () => progress.complete,
   })
 }

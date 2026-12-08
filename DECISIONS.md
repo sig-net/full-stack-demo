@@ -56,6 +56,32 @@ database, not the wallet's DUST history.
 Gives up: the wallet holds no DUST history from before the upgrade. A state saved under the
 other setting is refused, since a restore cannot change it.
 
+## DUST syncs from the indexer's projections
+
+From the ledger 9 upgrade on, every demo DUST wallet syncs from the indexer's DUST projections
+(the wallet SDK's event-less sync), which fetch the wallet's own generations and nullifiers and
+the collapsed commitment tree, and never replays the chain's DUST ledger events.
+
+Why: applying every DUST ledger event costs the time of the sync. On preprod on 2026-12-08 a
+fresh wallet's DUST synced in 49.7 s from the projections, where the deployed relayer had applied
+about 60 events a second from about 420,000.
+
+Gives up: the SDK's projections sync never hands over to a later protocol variant, so a ledger
+upgrade after ledger 9 needs a demo release that builds its DUST wallet for it.
+
+## DUST nullifier lookups use anonymity level 2
+
+The projections sync finds a wallet's DUST spends by asking the indexer for every spend whose
+nullifier starts with a prefix of the wallet's own. Every demo DUST wallet sets the SDK's
+`anonymityLevel` to 2 (`DUST_NULLIFIER_ANONYMITY_LEVEL`), which on preprod sends a 2-byte prefix.
+
+Why: at the SDK's default of 7 the prefix is 1 byte, and on preprod on 2026-12-08 one lookup
+matched 4,585 spends, 26 MB with their transactions, in 63 s. A wallet holding 2 DUST UTXOs did
+not sync within 240 s at level 7, and synced in 65 s at level 2.
+
+Gives up: the indexer sees a longer prefix of each nullifier the wallet looks up, so the wallet
+hides among about 4 other DUST spends on preprod instead of about 1,000.
+
 ## A refused state is always removed
 
 A saved state that fails any check is removed from its store, whatever the kind of refusal and

@@ -46,6 +46,8 @@ const syncingWithProgress = (
 }
 const failing = (): Promise<OpenedCachedWallet> => Promise.reject(new Error('indexer down'))
 
+const nothingToRegister = (): Promise<bigint> => Promise.resolve(0n)
+
 /** Lets a settled start's handlers run before the next call. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -117,6 +119,7 @@ describe('RelayerWalletSeedImpl.dustBalance', () => {
       MIDNIGHT_NETWORK_DEFAULTS.undeployed,
       SEED,
       open,
+      nothingToRegister,
       new RecordingLogger(),
     )
     await before(wallet)
@@ -167,6 +170,7 @@ describe('RelayerWalletSeedImpl sync logging', () => {
         }
         return syncing()
       },
+      nothingToRegister,
       logger,
     )
     void wallet.start()
@@ -183,6 +187,70 @@ describe('RelayerWalletSeedImpl sync logging', () => {
       dustApplied: 74906n,
       dustHead: 161823n,
     })
+  })
+})
+
+describe('RelayerWalletSeedImpl NIGHT registration', () => {
+  test.each<{
+    name: string
+    open: () => Promise<OpenedCachedWallet>
+    register: () => Promise<bigint>
+    /** How many times the start asks for a registration. */
+    registrations: number
+    lines: { level: 'info' | 'error'; message: string }[]
+  }>([
+    {
+      name: 'a completed start registers the NIGHT it holds unregistered and logs the amount',
+      open: synced,
+      register: () => Promise.resolve(5_000_000_000n),
+      registrations: 1,
+      lines: [{ level: 'info', message: 'relayer night registered for dust' }],
+    },
+    {
+      name: 'a start whose NIGHT is all registered logs nothing',
+      open: synced,
+      register: nothingToRegister,
+      registrations: 1,
+      lines: [],
+    },
+    {
+      name: 'a failed registration is logged and leaves the wallet started',
+      open: synced,
+      register: () => Promise.reject(new Error('no DUST generated in time')),
+      registrations: 1,
+      lines: [
+        {
+          level: 'error',
+          message: 'registering the relayer night for dust failed, the next start retries',
+        },
+      ],
+    },
+    {
+      name: 'a failed start registers nothing',
+      open: failing,
+      register: nothingToRegister,
+      registrations: 0,
+      lines: [],
+    },
+  ])('$name', async ({ open, register, registrations, lines }) => {
+    const logger = new RecordingLogger()
+    const registerNight = vi.fn(register)
+    const wallet = new RelayerWalletSeedImpl(
+      MIDNIGHT_NETWORK_DEFAULTS.undeployed,
+      SEED,
+      open,
+      registerNight,
+      logger,
+    )
+    await wallet.start().catch(() => undefined)
+    await settle()
+    expect(registerNight).toHaveBeenCalledTimes(registrations)
+    expect(
+      [...logger.at('info'), ...logger.at('error')]
+        .filter((line) => line.message.includes('night'))
+        .map(({ level, message }) => ({ level, message })),
+    ).toEqual(lines)
+    if (registrations > 0) await expect(wallet.dustBalance()).resolves.toBe(DUST)
   })
 })
 
@@ -288,6 +356,7 @@ describe('RelayerWalletSeedImpl.stop', () => {
       MIDNIGHT_NETWORK_DEFAULTS.undeployed,
       SEED,
       open,
+      nothingToRegister,
       new RecordingLogger(),
     )
     await run(wallet, opened, releaseStops)

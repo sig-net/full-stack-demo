@@ -12,12 +12,14 @@ import {
   InMemoryTransactionHistoryStorage,
 } from '@midnightntwrk/wallet-sdk-abstractions'
 import { TransactionLifecycleServiceImpl } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle'
+import { makeIndexerChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion'
 import {
+  CustomForkingDustWallet,
   type DefaultDustConfiguration,
-  DustWallet,
-  type DustWalletClass,
+  dustVariantConfigurations,
 } from '@midnightntwrk/wallet-sdk-dust-wallet'
-import type { SyncService } from '@midnightntwrk/wallet-sdk-dust-wallet/v1'
+import { V1Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v1'
+import { SyncService, V2Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v2'
 import {
   type DefaultConfiguration,
   type FacadeState,
@@ -269,16 +271,46 @@ export function shieldedWalletClass(
   return ShieldedWallet({ ...cfg, batchUpdates: { size: syncBatchSize } })
 }
 
-/** The DUST wallet class every demo facade builds, from {@link dustWalletConfiguration}. */
-export function dustWalletClass(
-  cfg: ResolvedConfiguration,
-  syncBatchSize: number,
-): DustWalletClass {
-  return DustWallet(dustWalletConfiguration(cfg, syncBatchSize))
+/**
+ * The DUST wallet class every demo facade builds, from {@link dustWalletConfiguration}: from the
+ * ledger 9 upgrade on it syncs from the indexer's DUST projections, which never hand over to a
+ * later protocol variant.
+ */
+export function dustWalletClass(cfg: ResolvedConfiguration, syncBatchSize: number) {
+  const configuration = dustWalletConfiguration(cfg, syncBatchSize)
+  const { v1, v2, migration } = dustVariantConfigurations(configuration)
+  return CustomForkingDustWallet(
+    {
+      ...configuration,
+      chainVersionProbe: makeIndexerChainVersionProbe(configuration),
+      dustTimelineStartProbe: () =>
+        Effect.runPromise(SyncService.findDustTimelineStart(configuration, cfg.forks.v9)),
+    },
+    { builder: new V1Builder().withDefaults(), configuration: v1 },
+    {
+      // withSync resets the start material, so withStartAuxDefaults must follow it.
+      builder: new V2Builder()
+        .withDefaults()
+        .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+        .withStartAuxDefaults()
+        .withMigration(migration),
+      configuration: v2,
+    },
+  )
 }
+
+/** The DUST wallet class {@link dustWalletClass} builds. */
+export type DemoDustWalletClass = ReturnType<typeof dustWalletClass>
 
 /** The DUST wallet starts at the chain's ledger 9 upgrade, so it holds no DUST history from before it. */
 export const SKIP_LEDGER_V8_DUST_HISTORY = true
+
+/**
+ * The DUST projections sync's nullifier lookups send the indexer a prefix of this many bits fewer
+ * than the DUST commitment tree's population: at the SDK's default of 7 a preprod lookup matches
+ * about 4,600 spends (26 MB), which kept a wallet holding DUST from syncing.
+ */
+export const DUST_NULLIFIER_ANONYMITY_LEVEL = 2
 
 /** The configuration every demo DUST wallet starts with, applying `syncBatchSize` indexer events per batch. */
 export function dustWalletConfiguration(
@@ -290,6 +322,7 @@ export function dustWalletConfiguration(
     ...cfg,
     batchUpdates: { size: syncBatchSize },
     skipLedgerV8DustHistory: SKIP_LEDGER_V8_DUST_HISTORY,
+    anonymityLevel: DUST_NULLIFIER_ANONYMITY_LEVEL,
   }
 }
 

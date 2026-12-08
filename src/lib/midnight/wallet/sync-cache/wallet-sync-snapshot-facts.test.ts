@@ -154,7 +154,7 @@ describe('snapshotFacts', () => {
       dust: 'preview',
     })
     expect(facts.shieldedEventCursor).toBe(1861238n)
-    expect(facts.dustEventCursor).toBe(1861885n)
+    expect(facts.dustCursor).toEqual({ syncKind: 'projections', blockHeight: 120n })
     expect(facts.unshieldedTransactionCursor).toBe(736462n)
     expect(facts.utxos).toEqual([
       { owner: identity.addresses.unshielded, key: `${'5b'.repeat(32)}#0` },

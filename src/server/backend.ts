@@ -206,6 +206,7 @@ import {
 import { LocalMidnightFaucetServiceAdaptor } from '@/lib/midnight/local-faucet-v1/local-midnight-faucet-service-adaptor'
 import { LocalMidnightFaucetServiceSeedImpl } from '@/lib/midnight/local-faucet-v1/local-midnight-faucet-service-seed-impl'
 import type { RelayerWallet } from '@/lib/midnight/wallet/relayer-wallet'
+import { registerNightForDust } from '@/lib/midnight/wallet/register-night-for-dust'
 import { RelayerWalletSeedImpl } from '@/lib/midnight/wallet/relayer-wallet-seed-impl'
 import { SYNC_BATCH_SIZES } from '@/lib/midnight/wallet/seed-wallet-facade'
 import {
@@ -760,6 +761,7 @@ function createMidnight(
         midnightNetwork,
         config.serverOnly.midnightRelayer.seed,
         openWalletFor('RelayerWalletSeedImpl'),
+        registerNightForDust,
         logger.child({ component: 'RelayerWalletSeedImpl' }),
       ),
   )

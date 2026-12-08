@@ -60,8 +60,14 @@ export async function checkWalletSyncChain(
     eventBound !== undefined && facts.shieldedEventCursor > eventBound
       ? [`shielded cursor ${String(facts.shieldedEventCursor)}`]
       : [],
-    eventBound !== undefined && facts.dustEventCursor > eventBound
-      ? [`dust cursor ${String(facts.dustEventCursor)}`]
+    facts.dustCursor.syncKind === 'events' &&
+    eventBound !== undefined &&
+    facts.dustCursor.eventId > eventBound
+      ? [`dust cursor ${String(facts.dustCursor.eventId)}`]
+      : [],
+    facts.dustCursor.syncKind === 'projections' &&
+    facts.dustCursor.blockHeight > BigInt(tip.block.height)
+      ? [`dust block ${String(facts.dustCursor.blockHeight)}`]
       : [],
     tip.lastTransactionId !== undefined && facts.unshieldedTransactionCursor > tip.lastTransactionId
       ? [`unshielded cursor ${String(facts.unshieldedTransactionCursor)}`]
@@ -69,7 +75,7 @@ export async function checkWalletSyncChain(
   ].flat()
   if (pastTip.length > 0) {
     return beyond(
-      `${pastTip.join(', ')} past the chain's newest ledger event ${String(tip.lastLedgerEventId)} or transaction ${String(tip.lastTransactionId)}`,
+      `${pastTip.join(', ')} past the chain's tip at ${String(tip.block.height)}, newest ledger event ${String(tip.lastLedgerEventId)} or transaction ${String(tip.lastTransactionId)}`,
     )
   }
   return undefined

@@ -2,8 +2,9 @@ import 'server-only'
 
 import type { MidnightProvider, WalletProvider } from '@midnight-ntwrk/midnight-js/types'
 import type { MidnightNetworkConfig } from '@/lib/config/midnight-network-config'
-import type { Logger } from '@/lib/logging/logger'
+import { caughtError, type Logger } from '@/lib/logging/logger'
 import { messageOf } from '@/lib/message-of'
+import type { registerNightForDust } from '@/lib/midnight/wallet/register-night-for-dust'
 import type { RelayerWallet } from '@/lib/midnight/wallet/relayer-wallet'
 import {
   type AccountKeys,
@@ -27,6 +28,7 @@ import {
 export class RelayerWalletSeedImpl implements RelayerWallet {
   private readonly keys: AccountKeys
   private readonly open: OpenWallet
+  private readonly registerNight: typeof registerNightForDust
   private readonly logger: Logger
   private readonly walletStart: WalletStart<StartedWallet>
   /** Set once the first sync completes and kept from then on. */
@@ -36,9 +38,16 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
   /** The running sync's latest report, cleared when a start fails. */
   private progress: WalletSyncProgress | undefined
 
-  constructor(config: MidnightNetworkConfig, seed: string, open: OpenWallet, logger: Logger) {
+  constructor(
+    config: MidnightNetworkConfig,
+    seed: string,
+    open: OpenWallet,
+    registerNight: typeof registerNightForDust,
+    logger: Logger,
+  ) {
     this.keys = deriveAccountKeys(seed, config.networkId)
     this.open = open
+    this.registerNight = registerNight
     this.logger = logger
     this.walletStart = new WalletStart({
       open: (signal) => this.sync(signal),
@@ -47,6 +56,7 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
       onStarted: (wallet) => {
         this.synced = wallet
         this.startFailure = undefined
+        void this.registerUnregisteredNight(wallet.opened)
       },
       onFailed: (error) => {
         this.startFailure = messageOf(error)
@@ -110,6 +120,26 @@ export class RelayerWalletSeedImpl implements RelayerWallet {
     this.startFailure = undefined
     this.progress = undefined
     await this.walletStart.stop()
+  }
+
+  /** Registers the NIGHT the synced wallet holds unregistered for DUST generation, logging the outcome. */
+  private async registerUnregisteredNight(opened: OpenedCachedWallet): Promise<void> {
+    const started = Date.now()
+    try {
+      const state = await opened.facade.waitForSyncedState()
+      const registered = await this.registerNight(opened.facade, this.keys, state)
+      if (registered > 0n) {
+        this.logger.info('relayer night registered for dust', {
+          nightStar: registered,
+          durationMs: Date.now() - started,
+        })
+      }
+    } catch (error) {
+      this.logger.error('registering the relayer night for dust failed, the next start retries', {
+        durationMs: Date.now() - started,
+        err: caughtError(error),
+      })
+    }
   }
 
   private async sync(signal: AbortSignal): Promise<StartedWallet> {

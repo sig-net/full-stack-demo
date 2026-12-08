@@ -49,7 +49,10 @@ describe('totalDust', () => {
 
 describe('dustWalletConfiguration', () => {
   test.each<{ name: string; syncBatchSize: number }>([
-    { name: 'the DUST wallet starts at the ledger 9 upgrade', syncBatchSize: 100 },
+    {
+      name: 'the DUST wallet starts at the ledger 9 upgrade and looks nullifiers up at level 2',
+      syncBatchSize: 100,
+    },
   ])('$name', ({ syncBatchSize }) => {
     const cfg = WalletFacade.resolveConfiguration({
       networkId: 'undeployed',
@@ -68,6 +71,7 @@ describe('dustWalletConfiguration', () => {
     expect(dustWalletConfiguration(cfg, syncBatchSize)).toMatchObject({
       skipLedgerV8DustHistory: true,
       batchUpdates: { size: syncBatchSize },
+      anonymityLevel: 2,
     })
   })
 })
