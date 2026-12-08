@@ -47,6 +47,10 @@ import {
 import { Cause, Duration, Effect, Exit, type Schema } from 'effect'
 
 import type { MidnightNetworkConfig, MidnightNetworkId } from '@/lib/config/midnight-network-config'
+import {
+  type DustProgressSource,
+  startAfterDustFirstPass,
+} from '@/lib/midnight/wallet/dust-first-start'
 import type { RestoredWalletState } from '@/lib/midnight/wallet/sync-cache/wallet-sync-facade-state'
 
 export type { WalletFacade } from '@midnightntwrk/wallet-sdk-facade'
@@ -123,6 +127,10 @@ export function initialiseWalletFacade(
   const history =
     restored?.history ??
     (saved !== undefined && 'history' in saved ? saved.history : newWalletHistory())
+  let dustBuilt!: (dust: DustProgressSource) => void
+  const dust = new Promise<DustProgressSource>((resolve) => {
+    dustBuilt = resolve
+  })
   return WalletFacade.init({
     configuration: walletFacadeConfiguration(config, history),
     ...(restored === undefined
@@ -211,23 +219,29 @@ export function initialiseWalletFacade(
         },
       }
     },
-    shielded: (cfg) =>
-      restored === undefined
-        ? shieldedWalletClass(cfg, syncBatchSize).startWithSeed(keys.seeds.shielded)
-        : shieldedWalletClass(cfg, syncBatchSize).restore(restored.snapshots.shielded),
+    shielded: async (cfg) =>
+      startAfterDustFirstPass(
+        await (restored === undefined
+          ? shieldedWalletClass(cfg, syncBatchSize).startWithSeed(keys.seeds.shielded)
+          : shieldedWalletClass(cfg, syncBatchSize).restore(restored.snapshots.shielded)),
+        dust,
+      ),
     unshielded: (cfg) =>
       restored === undefined
         ? UnshieldedWallet(cfg).startWithPublicKey(
             UnshieldedPublicKey.fromKeyStore(keys.unshieldedKeystore),
           )
         : UnshieldedWallet(cfg).restore(restored.snapshots.unshielded),
-    dust: (cfg) =>
-      restored === undefined
+    dust: async (cfg) => {
+      const wallet = await (restored === undefined
         ? dustWalletClass(cfg, syncBatchSize).startWithSeed(
             keys.seeds.dust,
             ledger.LedgerParameters.initialParameters().dust,
           )
-        : dustWalletClass(cfg, syncBatchSize).restore(restored.snapshots.dust),
+        : dustWalletClass(cfg, syncBatchSize).restore(restored.snapshots.dust))
+      dustBuilt(wallet)
+      return wallet
+    },
   })
 }
 
