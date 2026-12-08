@@ -406,7 +406,9 @@ The backend reaches Postgres through [Drizzle ORM](https://orm.drizzle.team) on 
   or from `.env.local` when that file exists.
 - `scripts/migrate.ts` applies the `drizzle` migration to the database at `DB_CONNECTION_STRING`
   with production dependencies alone. The production image ships it with the `drizzle` folder, and
-  a deployment runs `node scripts/migrate.ts` from `/app` before the server starts.
+  a deployment runs `node scripts/migrate.ts` from `/app` before the server starts. When the
+  database holds a different `0000_schema` than the build (after any schema change), it drops the
+  `public` and `drizzle` schemas first, so a deployment starts from an empty database too.
 - `midnight_wallet_sync_states_v1` holds the saved sync states of the relayer's and the local
   NIGHT faucet's wallets (see [Wallet sync cache](#wallet-sync-cache)).
 
