@@ -1842,7 +1842,10 @@ wallet components read its types and the connection status label.
   publishes the shielded, unshielded and DUST addresses immediately, starts the wallet SDK facade
   against the configured Midnight endpoints, reports synchronisation progress, and clears the
   seed and keys on disconnect. `seed-wallet-facade.ts` holds the key derivation, the facade
-  construction and the transaction provider it builds on.
+  construction and the transaction provider it builds on. The facade starts the shielded wallet
+  only once the DUST wallet has finished its first sync pass, because the page runs every
+  wallet's sync on its main thread, and a fresh shielded catch-up alongside it kept a fresh DUST
+  wallet at `connecting` for over two minutes on a workstation (see `DECISIONS.md`).
   The seed wallet opens from its sync state saved in the page's IndexedDB (see
   [Wallet sync cache](#wallet-sync-cache)).
 - `forget-seed-wallet.ts` is what the page runs whenever it forgets the seed, and what watches

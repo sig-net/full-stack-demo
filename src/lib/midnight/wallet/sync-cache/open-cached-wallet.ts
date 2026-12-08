@@ -113,13 +113,14 @@ export async function openCachedWallet(
             restored?.snapshots,
           )
     const sync = async (): Promise<void> => {
-      await built.start(keys.seeds)
-      // An abort during the start has already run the catch below, which a writer or a subscription started here would outlive.
-      signal?.throwIfAborted()
-      writer?.start()
+      // Subscribed before the start, which holds the shielded wallet until DUST's first pass ends.
       subscription = built.state().subscribe((state) => {
         onProgress(walletSyncProgress(state))
       })
+      await built.start(keys.seeds)
+      // An abort during the start has already run the catch below, which a writer started here would outlive.
+      signal?.throwIfAborted()
+      writer?.start()
       await built.waitForSyncedState()
     }
     await Promise.race([sync(), aborted])

@@ -82,6 +82,20 @@ not sync within 240 s at level 7, and synced in 65 s at level 2.
 Gives up: the indexer sees a longer prefix of each nullifier the wallet looks up, so the wallet
 hides among about 4 other DUST spends on preprod instead of about 1,000.
 
+## The shielded wallet starts after DUST's first pass
+
+Every demo facade holds its shielded wallet's start until the DUST wallet has completed its first
+sync pass (`startAfterDustFirstPass`), while the unshielded wallet starts at once.
+
+Why: the page applies every wallet's sync on its main thread. On 2026-12-08, on a workstation
+against preprod, a fresh shielded event replay kept that thread busy for 14.4 s of every 15 s,
+and a fresh DUST wallet syncing alongside it took between 125 and 153 s. Held back, the shielded
+wallet left DUST to sync in 50 s. A swap pays its fee in DUST, so DUST is the wallet to have
+first.
+
+Gives up: the shielded sync starts one DUST pass later, about 50 s for a fresh wallet and a few
+seconds for a restored one.
+
 ## A refused state is always removed
 
 A saved state that fails any check is removed from its store, whatever the kind of refusal and
