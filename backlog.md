@@ -120,20 +120,6 @@ runs out.
       caller's deposit account funds its own sweep, which the deposit already asks of it.
 - [ ] Cover the refusal in each service's unit tests and in one integration file.
 
-## Release the wallet's fee reservation when a finalised call never reaches the record
-
-`runCallerCall()` releases the finalised bytes when the record refuses or throws, so the wallet's
-DUST coin is free for the retry and the next call. A page closed between the wallet's finalise
-and the server's record never releases, and the wallet holds the coins as pending until the
-SDK's reservation lapses or the wallet reconnects.
-
-- [ ] Measure on the local stack how long the seed wallet holds a finalised transaction it never
-      submitted, and whether a reconnect of the same seed clears it.
-- [ ] Decide whether the page should persist the finalised bytes beside the identity secret
-      until the record answers, and release them on the next load when no row carries them.
-- [ ] Walk the deposit's nonce-conflict retry through the browser pane (two tabs preparing the
-      same deposit account) and confirm the second attempt finalises after the release.
-
 ## Set the caller's DUST minimum from a measured fee
 
 `CALLER_DUST_MINIMUM` in `vault-readiness.ts` is 1 DUST, chosen as several times the local
