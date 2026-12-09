@@ -9,9 +9,14 @@ import type { MidnightEthereumErc20VaultConfig } from '@/lib/config/midnight-eth
 import type { MidnightSignetConfig } from '@/lib/config/midnight-signet-config'
 import { depositAccountOf } from '@/lib/midnight/ethereum-erc20-vault/deposit-account'
 import type { Erc20Reader } from '@/lib/midnight/ethereum-erc20-vault/erc20-reader'
+import { AllowTokenRefusal } from '@/lib/midnight/ethereum-erc20-vault/supported-token-v1/supported-token-service'
 import { SupportedTokenServiceImpl } from '@/lib/midnight/ethereum-erc20-vault/supported-token-v1/supported-token-service-impl'
 import type { AllowedTokenLedger } from '@/lib/midnight/ethereum-erc20-vault/vault-ledger'
 import { allowedTokenMap, NO_FEES } from '@/lib/midnight/ethereum-erc20-vault/vault-ledger-fixtures'
+import type {
+  MidnightLedgerTransactionStatus,
+  MidnightTransactionLedger,
+} from '@/lib/midnight/transaction-v1/transaction-ledger'
 import { mock } from '@/lib/testing/mock'
 
 /** A throwaway MPC root key: the derivation needs a point on the curve, not the stack's key. */
@@ -32,6 +37,14 @@ const METADATA = {
   [EURC]: { symbol: 'EURC', name: 'Euro Coin', decimals: 6 },
 }
 
+const UNKNOWN = `0x${'cc'.repeat(20)}`
+const FINALIZED_TX = 'fe'.repeat(8)
+const TX_ID = 'tx-1'
+const SUCCEEDED: MidnightLedgerTransactionStatus = {
+  outcome: 'succeeded',
+  blockHeight: 7,
+}
+
 const FEES: TokenFees = { withdraw: 1_000n, swap: 2_000n, supply: 3_000n, redeem: 4_000n }
 
 function serviceOver(
@@ -39,6 +52,7 @@ function serviceOver(
   balances: Record<string, bigint>,
   reads: string[] = [],
   fees: TokenFees = NO_FEES,
+  transactionLedger: MidnightTransactionLedger = mock('MidnightTransactionLedger'),
 ): SupportedTokenServiceImpl {
   const ledger = mock<AllowedTokenLedger>('AllowedTokenLedger', {
     state: () =>
@@ -60,7 +74,10 @@ function serviceOver(
       return Promise.resolve(balances[erc20Address] ?? 0n)
     },
   })
-  return new SupportedTokenServiceImpl(ledger, reader, SIGNET, VAULT)
+  return new SupportedTokenServiceImpl(ledger, transactionLedger, reader, SIGNET, VAULT, {
+    intervalMs: 0,
+    timeoutMs: 50,
+  })
 }
 
 describe('SupportedTokenServiceImpl', () => {
@@ -102,5 +119,101 @@ describe('SupportedTokenServiceImpl', () => {
     })
     expect(funds).toEqual(expected)
     expect(reads).toEqual(allowed.map((address) => `${address}@${ACCOUNT}`))
+  })
+
+  test('prepareAllowToken answers the metadata of a token the vault does not allow', async () => {
+    await expect(
+      serviceOver([EURC], {}).prepareAllowToken(caller, { erc20Address: USDC }),
+    ).resolves.toEqual(METADATA[USDC])
+  })
+
+  test.each([
+    {
+      name: 'a token the vault already allows',
+      erc20Address: USDC,
+      error: 'already allows',
+    },
+    {
+      name: 'a contract with no metadata',
+      erc20Address: UNKNOWN,
+      error: 'no ERC20 metadata',
+    },
+  ])('prepareAllowToken refuses $name', async ({ erc20Address, error }) => {
+    const preparing = serviceOver([USDC], {}).prepareAllowToken(caller, {
+      erc20Address,
+    })
+    await expect(preparing).rejects.toThrow(AllowTokenRefusal)
+    await expect(preparing).rejects.toThrow(error)
+  })
+
+  test('allowToken submits the bytes, waits out pending reads and answers the token the ledger now allows', async () => {
+    const allowed = [EURC]
+    const submitted: string[] = []
+    const statuses: MidnightLedgerTransactionStatus[] = [
+      { outcome: 'pending' },
+      { outcome: 'pending' },
+      SUCCEEDED,
+    ]
+    const transactionLedger = mock<MidnightTransactionLedger>('MidnightTransactionLedger', {
+      submit: (finalizedTx) => {
+        submitted.push(finalizedTx)
+        allowed.push(USDC)
+        return Promise.resolve(TX_ID)
+      },
+      status: () => Promise.resolve(statuses.shift() ?? SUCCEEDED),
+    })
+    await expect(
+      serviceOver(allowed, {}, [], FEES, transactionLedger).allowToken(caller, {
+        erc20Address: USDC,
+        finalizedTx: FINALIZED_TX,
+      }),
+    ).resolves.toEqual({ erc20Address: USDC, ...METADATA[USDC], fees: FEES })
+    expect(submitted).toEqual([FINALIZED_TX])
+    expect(statuses).toEqual([])
+  })
+
+  test.each([
+    {
+      name: 'bytes the node refuses',
+      submit: () => Promise.reject(new Error('invalid transaction')),
+      status: () => Promise.resolve(SUCCEEDED),
+      error: 'the node refused the call: invalid transaction',
+    },
+    {
+      name: 'a call the ledger fails',
+      submit: () => Promise.resolve(TX_ID),
+      status: (): Promise<MidnightLedgerTransactionStatus> =>
+        Promise.resolve({
+          outcome: 'failed',
+          failure: 'FailEntirely',
+          error: 'not deployer',
+          blockHeight: 7,
+        }),
+      error: `the ledger failed ${TX_ID}: not deployer`,
+    },
+    {
+      name: 'a call with no verdict in time',
+      submit: () => Promise.resolve(TX_ID),
+      status: (): Promise<MidnightLedgerTransactionStatus> =>
+        Promise.resolve({ outcome: 'pending' }),
+      error: `${TX_ID} has no verdict`,
+    },
+    {
+      name: 'a success that leaves the token off the allowlist',
+      submit: () => Promise.resolve(TX_ID),
+      status: () => Promise.resolve(SUCCEEDED),
+      error: `${TX_ID} succeeded without allowing ${USDC}`,
+    },
+  ])('allowToken refuses $name', async ({ submit, status, error }) => {
+    const transactionLedger = mock<MidnightTransactionLedger>('MidnightTransactionLedger', {
+      submit,
+      status,
+    })
+    const allowing = serviceOver([EURC], {}, [], NO_FEES, transactionLedger).allowToken(caller, {
+      erc20Address: USDC,
+      finalizedTx: FINALIZED_TX,
+    })
+    await expect(allowing).rejects.toThrow(AllowTokenRefusal)
+    await expect(allowing).rejects.toThrow(error)
   })
 })

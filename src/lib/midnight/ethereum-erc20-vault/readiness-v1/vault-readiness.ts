@@ -80,8 +80,8 @@ export const vaultReadinessSchema = z.object({
   vaultAccountEth: balanceCheckSchema,
 })
 
-/** The actions a readiness gate exists for: the deposit, and every kind the vault account signs. */
-export type ReadinessAction = 'deposit' | VaultGasKind
+/** The actions a readiness gate exists for: the deposit, the deployer's token allowance, and every kind the vault account signs. */
+export type ReadinessAction = 'deposit' | 'allowToken' | VaultGasKind
 
 /** The checks `action` needs that do not pass, in the order a warning lists them: empty when ready. */
 export function missingReadiness(
@@ -99,9 +99,15 @@ const VAULT_SIGNED_CHECKS = [
   'vaultAccountEth',
 ] as const
 
-/** Every start circuit refuses an uninitialised vault, the caller pays its own two calls and the relayer the vault's permissionless ones, so each list holds the initialisation, both DUST checks and the paying account's ETH. */
+/**
+ * Every start circuit refuses an uninitialised vault, the caller pays its own two calls and the
+ * relayer the vault's permissionless ones, so each operation's list holds the initialisation,
+ * both DUST checks and the paying account's ETH. The token allowance is one call the deployer
+ * pays, which touches neither the relayer nor Ethereum.
+ */
 const READINESS_CHECKS_BY_ACTION: Record<ReadinessAction, readonly ReadinessCheckId[]> = {
   deposit: ['vaultInitialised', 'callerDust', 'relayerDust', 'depositAccountEth'],
+  allowToken: ['vaultInitialised', 'callerDust'],
   withdraw: VAULT_SIGNED_CHECKS,
   approve: VAULT_SIGNED_CHECKS,
   swap: VAULT_SIGNED_CHECKS,
@@ -113,7 +119,10 @@ const READINESS_CHECKS_BY_ACTION: Record<ReadinessAction, readonly ReadinessChec
 export async function readBalanceCheck(
   asset: ReadinessAsset,
   account: string,
-  read: () => Promise<{ readonly available: bigint; readonly required: bigint }>,
+  read: () => Promise<{
+    readonly available: bigint
+    readonly required: bigint
+  }>,
 ): Promise<BalanceCheck> {
   try {
     const { available, required } = await read()

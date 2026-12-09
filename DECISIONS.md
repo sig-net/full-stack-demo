@@ -96,6 +96,20 @@ first.
 Gives up: the shielded sync starts one DUST pass later, about 50 s for a fresh wallet and a few
 seconds for a restored one.
 
+## The token allowance is submitted while the deployer waits
+
+`SupportedTokenService.allowToken` submits the deployer's finalised `addAllowedToken` call to the
+node itself and answers only once the ledger has its verdict. No resource, transaction row or
+activity entry records the call.
+
+Why: allowing a token is one deployer call with no Ethereum side and no MPC round trip, and the
+vault's allowlist is its complete record. A stored operation would add a table, a state machine
+and a resolver to answer a question the ledger already answers.
+
+Gives up: a call whose verdict takes longer than the two-minute wait is refused while it may
+still land, and a server restart during the wait loses the answer. In both cases the allowlist,
+read again on reload, shows whether it landed.
+
 ## A refused state is always removed
 
 A saved state that fails any check is removed from its store, whatever the kind of refusal and

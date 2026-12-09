@@ -8,13 +8,13 @@ import { listSupportedTokens } from '@/server/actions/supported-token-actions'
 
 /**
  * The ERC20s the vault's allowlist admits, with their metadata and fees, read once per page load
- * because the allowlist only grows and a reload rereads it.
+ * and again whenever the page allows a token.
  */
 export function useSupportedTokens(): UseQueryResult<SupportedToken[]> {
   const { midnightEthereumErc20Vault, midnightNetwork } = useConfig()
   return useQuery({
     queryKey: [
-      'supported-tokens',
+      SUPPORTED_TOKENS_QUERY_KEY,
       midnightNetwork.networkId,
       midnightEthereumErc20Vault.contractAddress,
     ],
@@ -26,3 +26,5 @@ export function useSupportedTokens(): UseQueryResult<SupportedToken[]> {
     staleTime: Infinity,
   })
 }
+
+export const SUPPORTED_TOKENS_QUERY_KEY = 'supported-tokens'

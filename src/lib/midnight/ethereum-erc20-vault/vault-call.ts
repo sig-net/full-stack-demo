@@ -446,6 +446,23 @@ export interface CompleteApproveCircuitArgs extends CallerCircuitArgs {
   readonly serializedOutput: Uint8Array
 }
 
+/** Deployer-gated: the contract refuses any other caller's secret at build time. */
+export function addAllowedTokenCallOptions(
+  providers: VaultCallProviders,
+  args: AddAllowedTokenCircuitArgs,
+): CallTxOptions<VaultContract, 'addAllowedToken'> {
+  return vaultCallOptions(providers, 'addAllowedToken', [
+    evmAddressBytes(args.erc20Address),
+    args.fees,
+  ])
+}
+
+export interface AddAllowedTokenCircuitArgs extends CallerCircuitArgs {
+  /** `0x` plus 40 hex characters. */
+  readonly erc20Address: string
+  readonly fees: TokenFees
+}
+
 /** `completeDeposit` mints to the caller's own public key when no recipient is named. */
 const NO_RECIPIENT = {
   is_some: false,

@@ -1028,6 +1028,7 @@ function createMidnightEthereumErc20Vault(
       ethereum,
       config,
       ledger,
+      transactionV1.ledger,
       logger,
     ),
     readinessV1: createMidnightEthereumErc20VaultReadinessV1(
@@ -1343,12 +1344,14 @@ function createMidnightEthereumErc20VaultApprovalV1(
 function createMidnightEthereumErc20VaultSupportedTokenV1(
   ethereum: EthereumBackend,
   config: ServerConfig,
-  ledger: VaultLedger,
+  vaultLedger: VaultLedger,
+  transactionLedger: MidnightTransactionLedger,
   logger: Logger,
 ): MidnightBackend['ethereumErc20Vault']['supportedTokenV1'] {
   const erc20Reader = new Erc20ReaderEthersImpl(ethereum.provider)
   const service = new SupportedTokenServiceImpl(
-    ledger,
+    vaultLedger,
+    transactionLedger,
     erc20Reader,
     config.client.midnightSignet,
     config.client.midnightEthereumErc20Vault,
