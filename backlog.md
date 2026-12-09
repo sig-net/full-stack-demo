@@ -2,6 +2,30 @@
 
 Follow-up work agreed but not started. Each item is a checklist a session can pick up whole.
 
+## Run one end-to-end test per flow in CI
+
+`.github/workflows/checks.yml` runs the checks that need no services. The integration round trips
+need the whole local stack from `sig-net/midnight-examples`, whose `setup-local:erc20-vault`
+takes 35 to 40 minutes, and the files run one at a time, so the job takes about 1.5 hours.
+
+- [ ] Add `.github/workflows/e2e.yml`, run nightly on `dev`, by `workflow_dispatch` and on a pull
+      request labelled `e2e`, on `ubuntu-24.04` with a 3 hour timeout.
+- [ ] Check out `sig-net/midnight-examples` at a ref matching the vault contract and SDK
+      versions in `package.json`, install Compact 0.36.0 as the `Dockerfile`'s `zk-assets`
+      stage does, then compile the vault, start its compose stack and run
+      `setup-local:erc20-vault`, with `SEPOLIA_FORK_RPC_URL` set to
+      `https://sepolia.gateway.tenderly.co`.
+- [ ] Map the six deployed values into this repository's variables (the README's renaming
+      table), run `yarn zk-assets`, start only `postgres` and `kafka` from `compose.yaml`, and
+      run `yarn db:migrate`.
+- [ ] Add a `test:e2e` script that runs the deposit, withdraw, redeem (which covers supply), swap
+      and approval round trips and the two local faucet files, and run it in the job.
+- [ ] Upload the containers' logs as an artifact when the job fails.
+- [ ] If the proof server hangs on the standard runner's 16 GB, move the job to a larger or
+      self-hosted runner.
+- [ ] Once the job is green, measure caching the deployed chain as a snapshot keyed on the
+      midnight-examples ref, to skip most of the setup.
+
 ## Show a failed trade as a refund while it is still settling
 
 Seen on 2026-10-15: a swap started without the router's allowance reverted on Ethereum, the
