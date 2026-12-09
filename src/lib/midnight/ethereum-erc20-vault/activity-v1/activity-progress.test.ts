@@ -7,7 +7,12 @@ import {
 } from '@/lib/midnight/ethereum-erc20-vault/activity-v1/activity'
 import {
   activityFixture,
+  approvalActivityFixture,
+  redeemActivityFixture,
   START_TX_HASH,
+  supplyActivityFixture,
+  swapActivityFixture,
+  withdrawActivityFixture,
 } from '@/lib/midnight/ethereum-erc20-vault/activity-v1/activity-fixtures'
 import {
   type ActivityAction,
@@ -15,6 +20,7 @@ import {
   type ActivityStepStatus,
   activityStepsOf,
   ACTIVITY_STEPS_BY_TYPE,
+  unfulfilledReasonOf,
 } from '@/lib/midnight/ethereum-erc20-vault/activity-v1/activity-progress'
 
 function transaction(
@@ -124,6 +130,11 @@ describe('activityStepsOf', () => {
       expected: 'dddddddddd',
     },
     {
+      name: 'a deposit closed after a sweep that moved nothing failed on Ethereum alone',
+      activity: { resourceState: 'Completed', state: 'Complete', outcome: 'closed' },
+      expected: 'dddddfdddd',
+    },
+    {
       name: 'a deposit whose start never reached the node failed at signing',
       activity: {
         resourceState: 'Failed',
@@ -185,5 +196,51 @@ describe('activityStepsOf', () => {
       null,
       { kind: 'midnightTransaction', id: null, blockNumber: null },
     ])
+  })
+})
+
+describe('unfulfilledReasonOf', () => {
+  const completed = { resourceState: 'Completed', state: 'Complete' } as const
+  test.each([
+    {
+      name: 'a deposit',
+      unfulfilled: activityFixture({ ...completed, outcome: 'closed' }),
+      fulfilled: activityFixture({ ...completed, outcome: 'minted' }),
+    },
+    {
+      name: 'a withdrawal',
+      unfulfilled: withdrawActivityFixture({ ...completed, outcome: 'refunded' }),
+      fulfilled: withdrawActivityFixture({ ...completed, outcome: 'sent' }),
+    },
+    {
+      name: 'a swap',
+      unfulfilled: swapActivityFixture({ ...completed, outcome: 'refunded' }),
+      fulfilled: swapActivityFixture({ ...completed, outcome: 'swapped' }),
+    },
+    {
+      name: 'a supply',
+      unfulfilled: supplyActivityFixture({ ...completed, outcome: 'refunded' }),
+      fulfilled: supplyActivityFixture({ ...completed, outcome: 'supplied' }),
+    },
+    {
+      name: 'a redeem',
+      unfulfilled: redeemActivityFixture({ ...completed, outcome: 'refunded' }),
+      fulfilled: redeemActivityFixture({ ...completed, outcome: 'redeemed' }),
+    },
+    {
+      name: 'an approval',
+      unfulfilled: approvalActivityFixture({ ...completed, outcome: 'closed' }),
+      fulfilled: approvalActivityFixture({ ...completed, outcome: 'approved' }),
+    },
+  ])(
+    '$name whose Ethereum leg moved nothing has a reason, one that ran has none',
+    ({ unfulfilled, fulfilled }) => {
+      expect(unfulfilledReasonOf(unfulfilled)).toMatch(/failed/)
+      expect(unfulfilledReasonOf(fulfilled)).toBeNull()
+    },
+  )
+
+  test('an activity still in progress has none', () => {
+    expect(unfulfilledReasonOf(activityFixture())).toBeNull()
   })
 })

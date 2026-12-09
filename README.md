@@ -1780,7 +1780,9 @@ null until its step assigns it.
 
 `ActivitySection` reads `listActivities` through React Query, every five seconds while a row
 is pending and every thirty otherwise, and maps each row with `activityEntryOf()`
-(`src/lib/activity/activity-entries.ts`). Beside its status badge every row has one icon button
+(`src/lib/activity/activity-entries.ts`). A completed row whose Ethereum leg moved nothing (a
+deposit or approval `closed`, any other operation `refunded`) shows as failed, with the reason
+`unfulfilledReasonOf()` gives and its Ethereum step marked failed. Beside its status badge every row has one icon button
 into `ActivityFlowDialog` (`src/components/activity-flow-dialog.tsx`), an eye with the tooltip
 "View details". The dialog says where the activity stands and keeps the ten steps behind a
 "See more details" pane that opens closed, where a step signed in the page carries a wallet
@@ -2300,7 +2302,7 @@ redemptions, which the MPC signs from the vault's own account.
 the pure rule a gate asks: the checks a deposit or a vault-signed kind needs that do not pass, in
 display order (every action needs the caller's DUST, the relayer's DUST and the paying
 account's ETH). The requirements are the sweep's gas budget (`gasBudget(SWEEP_GAS)` in
-`sweep-gas.ts`, gas limit times fee ceiling, 0.003 ETH), the costliest vault-signed envelope
+`sweep-gas.ts`, gas limit times fee ceiling, 0.006 ETH), the costliest vault-signed envelope
 read from the ledger (`vaultGasEnvelope()` over every kind, so one check serves them all), and
 two pinned DUST minimums, `CALLER_DUST_MINIMUM` (1 DUST) and `RELAYER_DUST_MINIMUM` (5 DUST).
 The prep repository prices each transaction with the wallet facade as it is built, so no
