@@ -36,6 +36,12 @@ Keep setup instructions and application reference material in README.md and docs
   Reusable React behaviour belongs in hooks, domain mechanics in non-React modules, and shared
   operations in owners that survive individual consumer mounts. Add a provider or abstraction
   only for a demonstrated ownership need. Share code at the second real consumer.
+- Every solution that touches the user's Midnight wallet works through the DApp connector API
+  (`@midnight-ntwrk/dapp-connector-api`) alone, so it works the same for a browser wallet
+  extension as for the seed wallet. Never build on what only the seed wallet's SDK can give
+  (its coin lists, pending DUST, reverting a transaction, choosing a balancing TTL), even as an
+  extra the seed wallet alone gets. The seed wallet's own members are only the stand-ins for what a
+  browser wallet does in its own interface, NIGHT registration and its read above all.
 - Keep public configuration, browser SDK assembly and server secrets separate. Shared modules
   must work in every consuming runtime. Pass validated immutable configuration into resources.
   Apply related edits atomically and invalidate only affected sessions. Browser input cannot
