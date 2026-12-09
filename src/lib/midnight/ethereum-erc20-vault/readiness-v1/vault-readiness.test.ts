@@ -64,6 +64,17 @@ describe('missingReadiness', () => {
       expected: ['callerDust'],
     },
     {
+      name: 'a token allowance needs the initialised vault and the caller DUST alone',
+      action: 'allowToken',
+      checks: checks({
+        callerDust: SHORT,
+        relayerDust: SHORT,
+        depositAccountEth: SHORT,
+        vaultAccountEth: SHORT,
+      }),
+      expected: ['callerDust'],
+    },
+    {
       name: 'a deposit ignores the vault account',
       action: 'deposit',
       checks: checks({ vaultAccountEth: SHORT }),

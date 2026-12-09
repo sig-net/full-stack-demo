@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 
+import { AllowTokenForm } from '@/components/allow-token-form'
 import { useTokenInfoRegistry } from '@/components/contexts/TokenInfoRegistryContext'
 import { EthereumAccountLink } from '@/components/ethereum-account-link'
 import { TokenIcon } from '@/components/token-icon'
@@ -20,7 +21,7 @@ import { vaultFeeLines } from '@/lib/midnight/ethereum-erc20-vault/supported-tok
 import { ORIGIN_NETWORKS } from '@/lib/tokens/token-info'
 import { tokenLabel } from '@/lib/tokens/token-label'
 
-/** The ERC20s the vault's allowlist admits, each with the fee the vault takes on every action that surrenders a vault coin of it. */
+/** The ERC20s the vault's allowlist admits, each with the fee the vault takes on every action that surrenders a vault coin of it, and the deployer's form that adds one. */
 export function AllowedTokens(): ReactNode {
   const tokens = useSupportedTokens()
   const registry = useTokenInfoRegistry()
@@ -93,6 +94,7 @@ export function AllowedTokens(): ReactNode {
           </TableBody>
         </Table>
       )}
+      <AllowTokenForm />
     </section>
   )
 }

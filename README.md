@@ -1711,7 +1711,12 @@ identity's secret when the page builds the call, so the server needs no gate of 
 The admin page at `/admin` (`src/components/admin-page.tsx`) opens with the vault's allowed
 tokens (`AllowedTokens`, `src/components/allowed-tokens.tsx`): each ERC20 the allowlist admits,
 with its contract and the fee the vault takes on a withdrawal, a swap, a supply and a redeem of
-it, from the same `useSupportedTokens()` read the token registry makes.
+it, from the same `useSupportedTokens()` read the token registry makes. Below the table,
+`AllowTokenForm` (`src/components/allow-token-form.tsx`) adds a token: the deployer enters its
+address, the form shows the symbol, name and decimals its contract reports, and the four fees are
+entered in whole tokens. The page builds, proves and finalises the `addAllowedToken` call with the
+wallet paying its fee, and the server submits it and answers once the ledger has its verdict (see
+[Token information](#token-information)).
 `ApprovalService.listApprovalTargets` reads the spenders from the vault ledger and each
 allowance from the chain, for the admin page:
 behind the vault secret it lists every spender with its allowance and an Approve control
@@ -2243,9 +2248,19 @@ the deployer. `SupportedTokenService` (`src/lib/midnight/ethereum-erc20-vault/su
 reads that set from the indexer and each token's `symbol()`, `name()` and `decimals()` from the
 token contract through the `Erc20Reader` port (`erc20-reader.ts`, implemented over ethers in
 `erc20-reader-ethers-impl.ts`), and the `listSupportedTokens` action in
-`src/server/actions/supported-token-actions.ts` hands the list to the browser; the allowlist is
+`src/server/actions/supported-token-actions.ts` hands the list to the browser. The allowlist is
 public vault state, so that one action takes no credential. The same service's
 `listDepositAccountFunds` reads what the caller's deposit account holds of those tokens.
+
+The deployer grows the allowlist from the admin page through the same service.
+`prepareAllowToken` refuses a token the vault already allows or whose contract answers no ERC20
+metadata, and otherwise answers that metadata. The page then builds the deployer-gated
+`addAllowedToken` call (`AllowTokenCallBuilder`, `allow-token-call-builder.ts`, run from
+`browser-allow-token-call.ts`), and `allowToken` submits the finalised bytes to the node itself,
+reads the ledger every 2 s for up to 2 minutes, and answers the token as the allowlist now lists
+it. A refusal by the node or the ledger, a verdict that does not arrive in time, and a success
+that leaves the token off the list are each answered as a refusal with its reason. No resource
+records the call: the ledger's allowlist is the only record.
 
 `vaultTokenInfos()` (`src/lib/midnight/ethereum-erc20-vault/vault-token-infos.ts`) turns the
 allowlist into registry entries: for each ERC20 it derives the shielded token type the configured
@@ -2261,7 +2276,7 @@ amount one to one. The table's addresses are Sepolia's, and the local chain is a
 it serves chain 11155111 and chain 31337 and no other.
 
 `useSupportedTokens()` (`src/components/use-supported-tokens.ts`) fetches the allowlist once per
-page load through React Query, and `TokenInfoRegistryProvider`
+page load through React Query, and again when the page allows a token, and `TokenInfoRegistryProvider`
 (`src/components/contexts/TokenInfoRegistryContext.tsx`) builds the registry from it and the config,
 holding the bundled table alone, nothing marked supported, until the list answers. The registry
 answers `get()` by token identity, `byErc20Address()` for the fund scan, and `supported()`; its
