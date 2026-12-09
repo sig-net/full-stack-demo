@@ -17,6 +17,7 @@ import type {
 import {
   activityActionOf,
   activityStepsOf,
+  unfulfilledReasonOf,
 } from '@/lib/midnight/ethereum-erc20-vault/activity-v1/activity-progress'
 import { BUNDLED_NETWORK_ICONS } from '@/lib/tokens/bundled-icons'
 import { ORIGIN_NETWORKS, type OriginNetwork } from '@/lib/tokens/token-info'
@@ -36,6 +37,7 @@ export function activityEntryOf(
   prices: SpotPriceTable,
 ): ActivityEntry {
   const { from, to, description } = sidesOf(activity, registry, prices)
+  const unfulfilled = unfulfilledReasonOf(activity)
   return {
     name: activity.name,
     kind: ACTIVITY_KIND_BY_TYPE[activity.type],
@@ -43,10 +45,10 @@ export function activityEntryOf(
     from,
     to,
     timestampLabel: formatTimestamp(activity.createTime),
-    status: ACTIVITY_STATUS_BY_STATE[activity.state],
+    status: unfulfilled === null ? ACTIVITY_STATUS_BY_STATE[activity.state] : 'failed',
     action: activityActionOf(activity),
     steps: activityStepsOf(activity),
-    error: activity.error,
+    error: activity.error ?? unfulfilled,
   }
 }
 

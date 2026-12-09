@@ -66,7 +66,7 @@ const OTHER_WALLET: WalletPublicKeys = {
 }
 const NETWORK = MIDNIGHT_NETWORK_DEFAULTS.undeployed
 const GAS = {
-  gasLimit: 100_000n,
+  gasLimit: 200_000n,
   maxFeePerGas: 30_000_000_000n,
   maxPriorityFeePerGas: 1_000_000_000n,
 }

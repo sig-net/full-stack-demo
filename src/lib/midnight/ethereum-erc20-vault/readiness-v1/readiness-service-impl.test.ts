@@ -47,7 +47,7 @@ const GAS_STATE: VaultGasLedgerState = {
     redeem: 500_000n,
   },
 }
-const SWEEP_BUDGET = 100_000n * 30_000_000_000n
+const SWEEP_BUDGET = 200_000n * 30_000_000_000n
 const LARGEST_VAULT_BUDGET = 700_000n * 150_000_000_000n
 
 function serviceOver(doubles: {

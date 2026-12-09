@@ -140,10 +140,20 @@ function operationSteps(
 
 export function activityStepsOf(activity: Activity): ActivityStep[] {
   const { current, failed } = operationProgress(activity)
+  const unfulfilled = unfulfilledReasonOf(activity) !== null
   return ACTIVITY_STEPS_BY_TYPE[activity.type].map(({ label, signedInPage, reference }, index) => ({
     label,
     signedInPage,
-    status: index < current ? 'done' : index > current ? 'pending' : failed ? 'failed' : 'current',
+    status:
+      unfulfilled && index === FOREIGN_CHAIN_STEP
+        ? 'failed'
+        : index < current
+          ? 'done'
+          : index > current
+            ? 'pending'
+            : failed
+              ? 'failed'
+              : 'current',
     reference:
       reference === null
         ? null
@@ -155,12 +165,53 @@ export function activityStepsOf(activity: Activity): ActivityStep[] {
   }))
 }
 
+/**
+ * Why a completed activity did not do what it asked, null for one that did or has not completed:
+ * the request's Ethereum leg moved nothing, so the completion only closed it or re-minted what
+ * the caller surrendered.
+ */
+export function unfulfilledReasonOf(activity: Activity): string | null {
+  switch (activity.type) {
+    case 'Deposit':
+      return activity.outcome === 'closed'
+        ? 'The sweep on Ethereum failed, so nothing was minted. The tokens are still in your deposit account.'
+        : null
+    case 'Withdraw':
+      return activity.outcome === 'refunded'
+        ? 'The transfer on Ethereum failed, so the vault returned your tokens.'
+        : null
+    case 'Swap':
+      return activity.outcome === 'refunded'
+        ? 'The trade on Ethereum failed, so the vault returned your tokens.'
+        : null
+    case 'Supply':
+      return activity.outcome === 'refunded'
+        ? 'The deposit into the wrapper failed on Ethereum, so the vault returned your tokens.'
+        : null
+    case 'Redeem':
+      return activity.outcome === 'refunded'
+        ? 'The redeem on Ethereum failed, so the vault returned your shares.'
+        : null
+    case 'Approval':
+      return activity.outcome === 'closed'
+        ? 'The approval on Ethereum failed, so no allowance was granted.'
+        : null
+    default: {
+      const unhandled: never = activity
+      throw new Error(`Unhandled activity ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
 /** The index of the step the operation stands at, the step count once every step is done. */
 function operationProgress(activity: Activity): { current: number; failed: boolean } {
   return PROGRESS_BY_OPERATION_STATE[activity.resourceState](activity)
 }
 
 const STEP_COUNT = 10
+
+/** The step whose transaction runs the request on Ethereum. */
+const FOREIGN_CHAIN_STEP = 5
 
 const PROGRESS_BY_OPERATION_STATE: Record<
   CallerOperationState,

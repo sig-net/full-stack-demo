@@ -104,6 +104,27 @@ describe('activityEntryOf', () => {
   })
 })
 
+describe('activityEntryOf for a completion that moved nothing', () => {
+  test('shows a closed deposit as failed, with the reason', () => {
+    const entry = activityEntryOf(
+      activityFixture({ resourceState: 'Completed', state: 'Complete', outcome: 'closed' }),
+      new TokenInfoRegistry([USDC]),
+      NO_PRICES,
+    )
+    expect(entry.status).toBe('failed')
+    expect(entry.error).toMatch(/still in your deposit account/)
+  })
+
+  test('keeps a minted deposit complete', () => {
+    const entry = activityEntryOf(
+      activityFixture({ resourceState: 'Completed', state: 'Complete', outcome: 'minted' }),
+      new TokenInfoRegistry([USDC]),
+      NO_PRICES,
+    )
+    expect(entry).toMatchObject({ status: 'complete', error: null })
+  })
+})
+
 describe('formatTimestamp', () => {
   test('writes the design format', () => {
     expect(formatTimestamp(new Date(Date.UTC(2025, 6, 8, 19, 18)))).toMatch(
